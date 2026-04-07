@@ -1,6 +1,9 @@
 from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text
 from sqlalchemy.orm import relationship, DeclarativeBase
-from datetime import datetime
+from datetime import datetime, timezone
+
+def _now():
+    return datetime.now(timezone.utc)
 
 class Base(DeclarativeBase):
     pass
@@ -25,8 +28,8 @@ class JournalModel(Base):
     country = Column(String, nullable=True)
     language = Column(String, nullable=True)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=_now)
+    updated_at = Column(DateTime, default=_now, onupdate=_now)
 
     publisher = relationship("PublisherModel", back_populates="journals")
     issns = relationship("JournalIdentifierModel", back_populates="journal", cascade="all, delete-orphan")
@@ -93,5 +96,5 @@ class MetricsModel(Base):
     rii = Column(Float, nullable=True)
     source = Column(String, nullable=True)
     category_id = Column(String, nullable=True)
-    recorded_at = Column(DateTime, default=datetime.utcnow)
+    recorded_at = Column(DateTime, default=_now)
     journal = relationship("JournalModel", back_populates="metrics")

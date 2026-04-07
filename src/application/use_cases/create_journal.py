@@ -4,7 +4,7 @@ from ...domain.entities.journal import Journal
 from ...domain.ports.journal_repository_port import JournalRepositoryPort
 from ...infrastructure.logging.etl_logger import get_etl_logger
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = get_etl_logger(__name__)
 
@@ -36,8 +36,8 @@ class CreateJournalUseCase:
             peer_review_type=input_data.peer_review_type,
             country=input_data.country,
             language=input_data.language,
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         saved = self._repository.save(journal)
         logger.info(f"Journal created with ID: {saved.id}")

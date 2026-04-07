@@ -8,7 +8,7 @@ from ...domain.entities.open_access import OpenAccess
 from ...domain.entities.ods import ODS
 from ...domain.ports.journal_repository_port import JournalRepositoryPort
 from ...infrastructure.logging.etl_logger import get_etl_logger
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = get_etl_logger(__name__)
 
@@ -58,7 +58,7 @@ class UpdateJournalUseCase:
             journal.open_access = input_data.open_access
         if input_data.ods_list is not None:
             journal.ods_list = input_data.ods_list
-        journal.updated_at = datetime.utcnow()
+        journal.updated_at = datetime.now(timezone.utc)
         updated = self._repository.update(journal)
         logger.info(f"Journal updated: {updated.id}")
         return updated

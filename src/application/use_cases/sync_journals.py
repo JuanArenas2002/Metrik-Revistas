@@ -5,7 +5,7 @@ from ...domain.ports.external_api_port import ExternalAPIPort
 from ...domain.entities.journal import Journal
 from ...infrastructure.logging.etl_logger import get_etl_logger
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = get_etl_logger(__name__)
 
@@ -43,13 +43,13 @@ class SyncJournalsUseCase:
                 if existing:
                     journal.id = existing.id
                     journal.created_at = existing.created_at
-                    journal.updated_at = datetime.utcnow()
+                    journal.updated_at = datetime.now(timezone.utc)
                     self._repository.update(journal)
                     updated += 1
                 else:
                     journal.id = str(uuid.uuid4())
-                    journal.created_at = datetime.utcnow()
-                    journal.updated_at = datetime.utcnow()
+                    journal.created_at = datetime.now(timezone.utc)
+                    journal.updated_at = datetime.now(timezone.utc)
                     self._repository.save(journal)
                     created += 1
             except Exception as e:

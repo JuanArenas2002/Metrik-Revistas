@@ -4,7 +4,7 @@ from ...domain.entities.metrics import Metrics
 from ...domain.ports.journal_repository_port import JournalRepositoryPort
 from ...infrastructure.logging.etl_logger import get_etl_logger
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = get_etl_logger(__name__)
 
@@ -47,7 +47,7 @@ class RegisterMetricsUseCase:
             rii=input_data.rii,
             source=input_data.source,
             category_id=input_data.category_id,
-            recorded_at=datetime.utcnow(),
+            recorded_at=datetime.now(timezone.utc),
         )
         saved = self._repository.save_metrics(metrics)
         logger.info(f"Metrics registered for journal {input_data.journal_id}, year {input_data.year}")
