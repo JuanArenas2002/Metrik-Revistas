@@ -134,9 +134,7 @@ class SQLAlchemyJournalRepository(JournalRepositoryPort):
         else:
             model.publisher_id = None
 
-        # Update ISSNs - replace all
-        for issn_model in list(model.issns):
-            self._db.delete(issn_model)
+        # Update ISSNs - clear collection and let cascade handle deletion
         model.issns.clear()
         self._db.flush()
         for issn in journal.issns:
@@ -144,9 +142,7 @@ class SQLAlchemyJournalRepository(JournalRepositoryPort):
                 id=str(uuid.uuid4()), value=issn.value, issn_type=issn.issn_type, journal_id=journal.id
             ))
 
-        # Update categories - replace all
-        for cat_model in list(model.categories):
-            self._db.delete(cat_model)
+        # Update categories - clear collection and let cascade handle deletion
         model.categories.clear()
         self._db.flush()
         for cat in journal.categories:

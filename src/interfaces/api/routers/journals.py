@@ -77,7 +77,7 @@ def create_journal(request: CreateJournalRequest, service: JournalService = Depe
         language=request.language,
     )
     journal = service.create_journal(input_data)
-    if any([request.issns, request.publisher, request.categories, request.open_access, request.ods_list]):
+    if any((request.issns, request.publisher, request.categories, request.open_access, request.ods_list)):
         update_input = UpdateJournalInput(
             journal_id=journal.id,
             issns=[JournalIdentifierEntity(value=i.value, issn_type=i.issn_type) for i in (request.issns or [])],
