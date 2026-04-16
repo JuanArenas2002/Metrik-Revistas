@@ -30,9 +30,15 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.close()
 
     def find_by_issn(self, issn: str) -> Optional[dict]:
+        # busca por cualquier issn usando la tabla espejo
         try:
             with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute("SELECT * FROM openalex_records WHERE issn_l = %s LIMIT 1", (issn,))
+                cur.execute("""
+                    SELECT o.* FROM openalex_records o
+                    JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                    WHERE i.issn = %s
+                    LIMIT 1
+                """, (issn,))
                 row = cur.fetchone()
                 return dict(row) if row else None
         except psycopg2.Error as e:
@@ -105,8 +111,30 @@ class PostgreSQLJournalRepository(JournalRepository):
                 ))
 
                 result = cur.fetchone()
+                record_id = result[0]
+
+                # llenar tabla espejo con todos los issn de la revista
+                issn_l = journal.get("issn_l")
+                display_name = journal.get("display_name")
+                issns = journal.get("issn") or []
+
+                for issn in issns:
+                    cur.execute("""
+                        INSERT INTO revista_issn_index (issn, openalex_record_id, issn_l, display_name)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (issn) DO NOTHING
+                    """, (issn, record_id, issn_l, display_name))
+
+                # asegurarse de incluir el issn_l si no estaba en la lista
+                if issn_l and issn_l not in issns:
+                    cur.execute("""
+                        INSERT INTO revista_issn_index (issn, openalex_record_id, issn_l, display_name)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (issn) DO NOTHING
+                    """, (issn_l, record_id, issn_l, display_name))
+
                 self.conn.commit()
-                journal["id"] = result[0]
+                journal["id"] = record_id
                 return journal
 
         except psycopg2.Error as e:
