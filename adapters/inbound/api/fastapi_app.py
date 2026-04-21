@@ -5,6 +5,7 @@ from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
 from adapters.outbound.database.postgresql_adapter import PostgreSQLJournalRepository
 from application.etl_orchestrator import ETLOrchestrator
 from adapters.outbound.external_sources.scopus_adapter import ScopusAdapter
+from adapters.outbound.external_sources.scimago_adapter import SCImagoAdapter
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(message)s")
@@ -68,3 +69,26 @@ def trigger_etl_scopus(background_tasks: BackgroundTasks):
     """
     background_tasks.add_task(ejecutar_etl_scopus)
     return {"mensaje": "ETL de Scopus iniciado en segundo plano"}
+
+
+def ejecutar_etl_scimago():
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        scimago = SCImagoAdapter()
+        etl = ETLOrchestrator(scimago, repo)
+        etl.run_etl_scimago()
+    except Exception as err:
+        logger.error(f"Error en ETL SCImago: {err}")
+    finally:
+        repo.desconectar()
+
+
+@app.post("/etl/scimago")
+def trigger_etl_scimago(background_tasks: BackgroundTasks):
+    """
+    Dispara el ETL de SCImago en segundo plano.
+    Extrae cuartiles, SJR y métricas históricas para todas las revistas.
+    """
+    background_tasks.add_task(ejecutar_etl_scimago)
+    return {"mensaje": "ETL de SCImago iniciado en segundo plano"}

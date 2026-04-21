@@ -132,3 +132,30 @@ CREATE TABLE IF NOT EXISTS scopus_records (
 
 CREATE INDEX IF NOT EXISTS idx_scopus_issn ON scopus_records(issn);
 CREATE INDEX IF NOT EXISTS idx_scopus_eissn ON scopus_records(eissn);
+
+-- Tabla de registros de SCImago
+CREATE TABLE IF NOT EXISTS scimago_records (
+    id                  SERIAL PRIMARY KEY,
+    source_id           VARCHAR(50) UNIQUE NOT NULL,
+    issn_print          VARCHAR(20),
+    eissn               VARCHAR(20),
+    coverage            VARCHAR(50),
+    titulo              VARCHAR(500),
+    pais                VARCHAR(100),
+    editorial           VARCHAR(300),
+    tipo_publicacion    VARCHAR(100),
+    cuartil             VARCHAR(5),
+    sjr                 NUMERIC(10,3),
+    sjr_anio            INTEGER,
+    h_index             INTEGER,
+    areas_tematicas     JSONB,
+    sjr_historico       JSONB,
+    total_documentos    JSONB,
+    citas_por_documento JSONB,
+    apc_historico       JSONB,
+    raw_data            JSONB,
+    extraido_en         TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_scimago_issn_print ON scimago_records(issn_print);
+CREATE INDEX IF NOT EXISTS idx_scimago_eissn ON scimago_records(eissn);

@@ -214,3 +214,113 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.rollback()
             logger.error(f"error guardando scopus: {err}")
             return {}
+
+    def save_scimago(self, journal: dict) -> dict:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO scimago_records (
+                        source_id, issn_print, eissn, coverage,
+                        titulo, pais, editorial, tipo_publicacion,
+                        cuartil, sjr, sjr_anio, h_index,
+                        areas_tematicas, sjr_historico, total_documentos,
+                        citas_por_documento, apc_historico, raw_data
+                    ) VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s
+                    )
+                    ON CONFLICT (source_id) DO UPDATE SET
+                        issn_print = EXCLUDED.issn_print,
+                        eissn = EXCLUDED.eissn,
+                        coverage = EXCLUDED.coverage,
+                        pais = EXCLUDED.pais,
+                        editorial = EXCLUDED.editorial,
+                        tipo_publicacion = EXCLUDED.tipo_publicacion,
+                        cuartil = EXCLUDED.cuartil,
+                        sjr = EXCLUDED.sjr,
+                        sjr_anio = EXCLUDED.sjr_anio,
+                        h_index = EXCLUDED.h_index,
+                        areas_tematicas = EXCLUDED.areas_tematicas,
+                        sjr_historico = EXCLUDED.sjr_historico,
+                        total_documentos = EXCLUDED.total_documentos,
+                        citas_por_documento = EXCLUDED.citas_por_documento,
+                        apc_historico = EXCLUDED.apc_historico,
+                        raw_data = EXCLUDED.raw_data,
+                        extraido_en = NOW()
+                    RETURNING id
+                """, (
+                    journal.get("source_id"),
+                    journal.get("issn_print"),
+                    journal.get("eissn"),
+                    journal.get("coverage"),
+                    journal.get("titulo"),
+                    journal.get("pais"),
+                    journal.get("editorial"),
+                    journal.get("tipo_publicacion"),
+                    journal.get("cuartil"),
+                    journal.get("sjr"),
+                    journal.get("sjr_anio"),
+                    journal.get("h_index"),
+                    json.dumps(journal.get("areas_tematicas")),
+                    json.dumps(journal.get("sjr_historico")),
+                    json.dumps(journal.get("total_documentos")),
+                    json.dumps(journal.get("citas_por_documento")),
+                    json.dumps(journal.get("apc_historico")),
+                    json.dumps(journal),
+                ))
+
+                result = cur.fetchone()
+                self.conn.commit()
+                journal["id"] = result[0]
+                return journal
+
+        except psycopg2.Error as err:
+            self.conn.rollback()
+            logger.error(f"error guardando scimago: {err}")
+            return {}
+
+    def get_scopus_source_ids(self) -> list:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("SELECT source_id FROM scopus_records ORDER BY id")
+                rows = cur.fetchall()
+                return [row[0] for row in rows]
+        except psycopg2.Error as err:
+            logger.error(f"error obteniendo source_ids de scopus: {err}")
+            return []
+
+    def get_openalex_issns_sin_scopus(self) -> list:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT i.issn_l, array_agg(i.issn) as issns
+                    FROM revista_issn_index i
+                    JOIN openalex_records o ON i.openalex_record_id = o.id
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM scopus_records s
+                        WHERE s.issn = i.issn OR s.eissn = i.issn
+                    )
+                    GROUP BY i.issn_l
+                    ORDER BY i.issn_l
+                """)
+                rows = cur.fetchall()
+                return [{"issn_l": row[0], "issns": row[1]} for row in rows]
+        except psycopg2.Error as err:
+            logger.error(f"error obteniendo issns sin scopus: {err}")
+            return []
+
+    def get_scopus_by_source_id(self, source_id: str) -> Optional[dict]:
+        try:
+            with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT issn, eissn FROM scopus_records WHERE source_id = %s",
+                    (source_id,)
+                )
+                row = cur.fetchone()
+                return dict(row) if row else None
+        except psycopg2.Error as err:
+            logger.error(f"error buscando scopus source_id {source_id}: {err}")
+            return None
