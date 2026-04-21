@@ -21,8 +21,8 @@ class PostgreSQLJournalRepository(JournalRepository):
         try:
             self.conn = psycopg2.connect(self.connection_url)
             logger.info("conexion establecida")
-        except psycopg2.Error as e:
-            logger.error(f"error al conectar: {e}")
+        except psycopg2.Error as err:
+            logger.error(f"error al conectar: {err}")
             raise
 
     def desconectar(self):
@@ -30,7 +30,6 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.close()
 
     def find_by_issn(self, issn: str) -> Optional[dict]:
-        # busca por cualquier issn usando la tabla espejo
         try:
             with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute("""
@@ -41,8 +40,8 @@ class PostgreSQLJournalRepository(JournalRepository):
                 """, (issn,))
                 row = cur.fetchone()
                 return dict(row) if row else None
-        except psycopg2.Error as e:
-            logger.error(f"error buscando issn {issn}: {e}")
+        except psycopg2.Error as err:
+            logger.error(f"error buscando issn {issn}: {err}")
             return None
 
     def find_by_id(self, journal_id: int) -> Optional[dict]:
@@ -51,8 +50,8 @@ class PostgreSQLJournalRepository(JournalRepository):
                 cur.execute("SELECT * FROM openalex_records WHERE id = %s", (journal_id,))
                 row = cur.fetchone()
                 return dict(row) if row else None
-        except psycopg2.Error as e:
-            logger.error(f"error buscando id {journal_id}: {e}")
+        except psycopg2.Error as err:
+            logger.error(f"error buscando id {journal_id}: {err}")
             return None
 
     def save(self, journal: dict) -> dict:
@@ -113,7 +112,6 @@ class PostgreSQLJournalRepository(JournalRepository):
                 result = cur.fetchone()
                 record_id = result[0]
 
-                # llenar tabla espejo con todos los issn de la revista
                 issn_l = journal.get("issn_l")
                 display_name = journal.get("display_name")
                 issns = journal.get("issn") or []
@@ -125,7 +123,6 @@ class PostgreSQLJournalRepository(JournalRepository):
                         ON CONFLICT (issn) DO NOTHING
                     """, (issn, record_id, issn_l, display_name))
 
-                # asegurarse de incluir el issn_l si no estaba en la lista
                 if issn_l and issn_l not in issns:
                     cur.execute("""
                         INSERT INTO revista_issn_index (issn, openalex_record_id, issn_l, display_name)
@@ -137,9 +134,9 @@ class PostgreSQLJournalRepository(JournalRepository):
                 journal["id"] = record_id
                 return journal
 
-        except psycopg2.Error as e:
+        except psycopg2.Error as err:
             self.conn.rollback()
-            logger.error(f"error guardando revista: {e}")
+            logger.error(f"error guardando revista: {err}")
             return {}
 
     def registrar_log(self, fuente: str, query: str, estado: str,
@@ -151,8 +148,8 @@ class PostgreSQLJournalRepository(JournalRepository):
                     VALUES (%s, %s, %s, %s, %s)
                 """, (fuente, query, estado, registros, mensaje))
                 self.conn.commit()
-        except psycopg2.Error as e:
-            logger.error(f"error en log: {e}")
+        except psycopg2.Error as err:
+            logger.error(f"error en log: {err}")
 
     def _get_country_name(self, code: str) -> Optional[str]:
         if not code:
@@ -164,3 +161,56 @@ class PostgreSQLJournalRepository(JournalRepository):
                 return row[0] if row else code
         except psycopg2.Error:
             return code
+
+    def save_scopus(self, journal: dict) -> dict:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO scopus_records (
+                        source_id, issn, eissn, titulo, editorial,
+                        cobertura_inicio, cobertura_fin, open_access,
+                        sjr, sjr_anio, snip, snip_anio,
+                        cite_score, cite_score_anio,
+                        areas_tematicas, datos_anuales, raw_data
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    )
+                    ON CONFLICT (source_id) DO UPDATE SET
+                        sjr = EXCLUDED.sjr,
+                        snip = EXCLUDED.snip,
+                        cite_score = EXCLUDED.cite_score,
+                        areas_tematicas = EXCLUDED.areas_tematicas,
+                        datos_anuales = EXCLUDED.datos_anuales,
+                        raw_data = EXCLUDED.raw_data,
+                        extraido_en = NOW()
+                    RETURNING id
+                """, (
+                    journal.get("source_id"),
+                    journal.get("issn"),
+                    journal.get("eissn"),
+                    journal.get("titulo"),
+                    journal.get("editorial"),
+                    journal.get("cobertura_inicio"),
+                    journal.get("cobertura_fin"),
+                    journal.get("open_access"),
+                    journal.get("sjr"),
+                    journal.get("sjr_anio"),
+                    journal.get("snip"),
+                    journal.get("snip_anio"),
+                    journal.get("cite_score"),
+                    journal.get("cite_score_anio"),
+                    json.dumps(journal.get("areas_tematicas")),
+                    json.dumps(journal.get("datos_anuales")),
+                    json.dumps(journal.get("raw_data")),
+                ))
+
+                result = cur.fetchone()
+                self.conn.commit()
+                journal["id"] = result[0]
+                return journal
+
+        except psycopg2.Error as err:
+            self.conn.rollback()
+            logger.error(f"error guardando scopus: {err}")
+            return {}

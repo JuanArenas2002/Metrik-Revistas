@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 from dotenv import load_dotenv
 from domain.repositories.external_source_service import ExternalSourceService
 from domain.repositories.journal_repository import JournalRepository
@@ -15,8 +16,27 @@ class ETLOrchestrator:
         self.journal_repo = journal_repo
         self.ror_id = os.getenv("ROR_ID")
 
+    def _procesar_openalex(self, i, source):
+        journal_id = source.get("id")
+        issn_l = source.get("issn_l")
+
+        if not journal_id:
+            return None
+
+        if issn_l and self.journal_repo.find_by_issn(issn_l):
+            return None
+
+        details = self.external_source.fetch_metrics(journal_id)
+        if not details:
+            return False
+
+        saved = self.journal_repo.save(details)
+        if saved:
+            logger.info(f"({i+1}) {details.get('display_name')}")
+            return True
+        return False
+
     def run_etl(self):
-        # traer lista de revistas donde publican autores de la USB
         sources = self.external_source.fetch_journals(self.ror_id)
         if not sources:
             logger.info("No se encontraron revistas")
@@ -26,31 +46,18 @@ class ETLOrchestrator:
         errores = 0
 
         for i, source in enumerate(sources):
-            journal_id = source.get("id")
-            issn_l = source.get("issn_l")
-
-            if not journal_id:
+            resultado = None
+            try:
+                resultado = self._procesar_openalex(i, source)
+            except Exception:
+                exc = sys.exc_info()[1]
+                logger.error(f"Error en {source.get('id')}: {exc}")
+                errores += 1
                 continue
 
-            try:
-                # si ya existe en bd la saltamos
-                if issn_l and self.journal_repo.find_by_issn(issn_l):
-                    continue
-
-                details = self.external_source.fetch_metrics(journal_id)
-                if not details:
-                    errores += 1
-                    continue
-
-                saved = self.journal_repo.save(details)
-                if saved:
-                    guardadas += 1
-                    logger.info(f"({i+1}/{len(sources)}) {details.get('display_name')}")
-                else:
-                    errores += 1
-
-            except Exception as e:
-                logger.error(f"Error en {journal_id}: {e}")
+            if resultado is True:
+                guardadas += 1
+            elif resultado is False:
                 errores += 1
 
         logger.info(f"Listo - guardadas: {guardadas}, errores: {errores}")
@@ -58,6 +65,56 @@ class ETLOrchestrator:
         self.journal_repo.registrar_log(
             fuente="OPENALEX",
             query=self.ror_id,
+            estado="exitoso" if errores == 0 else "parcial",
+            registros=guardadas,
+            mensaje=f"guardadas: {guardadas}, errores: {errores}"
+        )
+
+    def _procesar_scopus(self, i, source, total):
+        issn = source.get("issn")
+        if not issn:
+            return None
+
+        details = self.external_source.fetch_metrics(issn)
+        if not details or not details.get("source_id"):
+            return False
+
+        saved = self.journal_repo.save_scopus(details)
+        if saved:
+            logger.info(f"({i+1}/{total}) {details.get('titulo')}")
+            return True
+        return False
+
+    def run_etl_scopus(self):
+        sources = self.external_source.fetch_journals()
+        if not sources:
+            logger.info("No se encontraron revistas en Scopus")
+            return
+
+        guardadas = 0
+        errores = 0
+        total = len(sources)
+
+        for i, source in enumerate(sources):
+            resultado = None
+            try:
+                resultado = self._procesar_scopus(i, source, total)
+            except Exception:
+                exc = sys.exc_info()[1]
+                logger.error(f"Error en {source.get('issn')}: {exc}")
+                errores += 1
+                continue
+
+            if resultado is True:
+                guardadas += 1
+            elif resultado is False:
+                errores += 1
+
+        logger.info(f"Scopus listo - guardadas: {guardadas}, errores: {errores}")
+
+        self.journal_repo.registrar_log(
+            fuente="SCOPUS",
+            query=str(self.external_source.affiliation_ids),
             estado="exitoso" if errores == 0 else "parcial",
             registros=guardadas,
             mensaje=f"guardadas: {guardadas}, errores: {errores}"
