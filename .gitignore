@@ -27,3 +27,6 @@ htmlcov/
 
 # Logs
 *.log
+
+# SCImago downloaded files
+scripts/scimagojr_*.csv
