@@ -120,92 +120,63 @@ class ETLOrchestrator:
             mensaje=f"guardadas: {guardadas}, errores: {errores}"
         )
 
-    def _procesar_scimago_por_source_id(self, i, source_id, total):
-        details = self.external_source.fetch_metrics(source_id)
-        if not details or not details.get("source_id"):
+    def _procesar_scimago(self, i, row, total, anio):
+
+        datos = self.external_source.parsear_revista(row, anio)
+
+        if not datos.get("source_id"):
             return False
 
-        # obtener issn de scopus_records
-        scopus_data = self.journal_repo.get_scopus_by_source_id(source_id)
-        if scopus_data:
-            details["issn"] = scopus_data.get("issn") or scopus_data.get("eissn")
+        saved = self.journal_repo.save_scimago(datos)
+        if not saved:
+            return False
 
-        saved = self.journal_repo.save_scimago(details)
-        if saved:
-            logger.info(f"({i+1}/{total}) {details.get('titulo')}")
+        guardado_anual = self.journal_repo.save_scimago_anual(datos)
+        if guardado_anual:
+            logger.info(f"({i+1}/{total}) {datos.get('titulo')}")
             return True
-        return False
-
-    def _procesar_scimago_por_issn(self, i, item, total):
-        issns = item.get("issns") or []
-        issn_l = item.get("issn_l")
-        todos = list(set([issn_l] + issns)) if issn_l else issns
-
-        for issn in todos:
-            if not issn:
-                continue
-            details = self.external_source.fetch_metrics_by_issn(issn)
-            if details and details.get("source_id"):
-                details["issn"] = issn_l or issn
-                saved = self.journal_repo.save_scimago(details)
-                if saved:
-                    logger.info(f"({i+1}/{total}) {details.get('titulo')} [{issn}]")
-                    return True
 
         return False
 
     def run_etl_scimago(self):
-        guardadas = 0
-        errores = 0
+        total_guardadas = 0
+        total_errores = 0
 
-        # paso 1: revistas que estan en scopus (buscar por source_id)
-        source_ids = self.journal_repo.get_scopus_source_ids()
-        logger.info(f"Buscando {len(source_ids)} revistas en SCImago por source_id")
-
-        for i, source_id in enumerate(source_ids):
-            resultado = None
-            try:
-                resultado = self._procesar_scimago_por_source_id(i, source_id, len(source_ids))
-            except Exception:
-                exc = sys.exc_info()[1]
-                logger.error(f"Error en source_id {source_id}: {exc}")
-                errores += 1
+        for anio in range(2020, 2026):
+            rows = self.external_source.fetch_journals(anio)
+            if not rows:
+                logger.info(f"No se encontraron revistas en el CSV de SCImago {anio}")
                 continue
 
-            if resultado is True:
-                guardadas += 1
-            elif resultado is False:
-                errores += 1
+            guardadas = 0
+            errores = 0
+            total = len(rows)
 
-        # paso 2: revistas que no estan en scopus (buscar por issn)
-        issns_sin_scopus = self.journal_repo.get_openalex_issns_sin_scopus()
-        logger.info(f"Buscando {len(issns_sin_scopus)} revistas en SCImago por ISSN")
+            logger.info(f"Procesando {total} filas del CSV {anio}")
 
-        for i, item in enumerate(issns_sin_scopus):
-            resultado = None
-            try:
-                resultado = self._procesar_scimago_por_issn(i, item, len(issns_sin_scopus))
-            except Exception:
-                exc = sys.exc_info()[1]
-                logger.error(f"Error en issn {item.get('issn_l')}: {exc}")
-                errores += 1
-                continue
+            for i, row in enumerate(rows):
+                resultado = None
+                try:
+                    resultado = self._procesar_scimago(i, row, total, anio)
+                except Exception:
+                    exc = sys.exc_info()[1]
+                    logger.error(f"Error en fila {i} ({anio}): {exc}")
+                    errores += 1
+                    continue
 
-            if resultado is True:
-                guardadas += 1
-            elif resultado is False:
-                errores += 1
+                if resultado is True:
+                    guardadas += 1
+                elif resultado is False:
+                    errores += 1
 
-        # cerrar el driver de selenium
-        if hasattr(self.external_source, '_cerrar_driver'):
-            self.external_source._cerrar_driver()
-
-        logger.info(f"SCImago listo - guardadas: {guardadas}, errores: {errores}")
+            logger.info(f"SCImago {anio} listo - guardadas: {guardadas}, errores: {errores}")
+            total_guardadas += guardadas
+            total_errores += errores
 
         self.journal_repo.registrar_log(
             fuente="SCIMAGO",
-            query="source_id + issn",
-            estado="exitoso" if errores == 0 else "parcial",
-            registros=guardadas,
-            mensaje=f"guardadas: {guardadas}, errores: {errores}"
+            query="CSV_2020-2025",
+            estado="exitoso" if total_errores == 0 else "parcial",
+            registros=total_guardadas,
+            mensaje=f"guardadas: {total_guardadas}, errores: {total_errores}"
         )

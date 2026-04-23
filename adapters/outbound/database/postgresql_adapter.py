@@ -216,60 +216,42 @@ class PostgreSQLJournalRepository(JournalRepository):
             return {}
 
     def save_scimago(self, journal: dict) -> dict:
+        # guarda datos fijos de la revista en scimago_records
         try:
             with self.conn.cursor() as cur:
                 cur.execute("""
                     INSERT INTO scimago_records (
-                        source_id, issn_print, eissn, coverage,
-                        titulo, pais, editorial, tipo_publicacion,
-                        cuartil, sjr, sjr_anio, h_index,
-                        areas_tematicas, sjr_historico, total_documentos,
-                        citas_por_documento, apc_historico, raw_data
+                        source_id, titulo, tipo, issn_print, eissn,
+                        editorial, pais, region, open_access, coverage, areas_tematicas
                     ) VALUES (
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s,
-                        %s, %s, %s
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s
                     )
                     ON CONFLICT (source_id) DO UPDATE SET
+                        titulo = EXCLUDED.titulo,
+                        tipo = EXCLUDED.tipo,
                         issn_print = EXCLUDED.issn_print,
                         eissn = EXCLUDED.eissn,
-                        coverage = EXCLUDED.coverage,
-                        pais = EXCLUDED.pais,
                         editorial = EXCLUDED.editorial,
-                        tipo_publicacion = EXCLUDED.tipo_publicacion,
-                        cuartil = EXCLUDED.cuartil,
-                        sjr = EXCLUDED.sjr,
-                        sjr_anio = EXCLUDED.sjr_anio,
-                        h_index = EXCLUDED.h_index,
+                        pais = EXCLUDED.pais,
+                        region = EXCLUDED.region,
+                        open_access = EXCLUDED.open_access,
+                        coverage = EXCLUDED.coverage,
                         areas_tematicas = EXCLUDED.areas_tematicas,
-                        sjr_historico = EXCLUDED.sjr_historico,
-                        total_documentos = EXCLUDED.total_documentos,
-                        citas_por_documento = EXCLUDED.citas_por_documento,
-                        apc_historico = EXCLUDED.apc_historico,
-                        raw_data = EXCLUDED.raw_data,
                         extraido_en = NOW()
                     RETURNING id
                 """, (
                     journal.get("source_id"),
+                    journal.get("titulo"),
+                    journal.get("tipo"),
                     journal.get("issn_print"),
                     journal.get("eissn"),
-                    journal.get("coverage"),
-                    journal.get("titulo"),
-                    journal.get("pais"),
                     journal.get("editorial"),
-                    journal.get("tipo_publicacion"),
-                    journal.get("cuartil"),
-                    journal.get("sjr"),
-                    journal.get("sjr_anio"),
-                    journal.get("h_index"),
+                    journal.get("pais"),
+                    journal.get("region"),
+                    journal.get("open_access"),
+                    journal.get("coverage"),
                     json.dumps(journal.get("areas_tematicas")),
-                    json.dumps(journal.get("sjr_historico")),
-                    json.dumps(journal.get("total_documentos")),
-                    json.dumps(journal.get("citas_por_documento")),
-                    json.dumps(journal.get("apc_historico")),
-                    json.dumps(journal),
                 ))
 
                 result = cur.fetchone()
@@ -282,45 +264,82 @@ class PostgreSQLJournalRepository(JournalRepository):
             logger.error(f"error guardando scimago: {err}")
             return {}
 
-    def get_scopus_source_ids(self) -> list:
-        try:
-            with self.conn.cursor() as cur:
-                cur.execute("SELECT source_id FROM scopus_records ORDER BY id")
-                rows = cur.fetchall()
-                return [row[0] for row in rows]
-        except psycopg2.Error as err:
-            logger.error(f"error obteniendo source_ids de scopus: {err}")
-            return []
-
-    def get_openalex_issns_sin_scopus(self) -> list:
+    def save_scimago_anual(self, journal: dict) -> bool:
+        # guarda métricas anuales en scimago_anual
         try:
             with self.conn.cursor() as cur:
                 cur.execute("""
-                    SELECT DISTINCT i.issn_l, array_agg(i.issn) as issns
-                    FROM revista_issn_index i
-                    JOIN openalex_records o ON i.openalex_record_id = o.id
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM scopus_records s
-                        WHERE s.issn = i.issn OR s.eissn = i.issn
+                    INSERT INTO scimago_anual (
+                        source_id, anio, cuartil, sjr, h_index,
+                        total_docs, total_docs_3years, total_citas_3years,
+                        citas_por_doc, categorias
+                    ) VALUES (
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s
                     )
-                    GROUP BY i.issn_l
-                    ORDER BY i.issn_l
-                """)
-                rows = cur.fetchall()
-                return [{"issn_l": row[0], "issns": row[1]} for row in rows]
-        except psycopg2.Error as err:
-            logger.error(f"error obteniendo issns sin scopus: {err}")
-            return []
+                    ON CONFLICT (source_id, anio) DO UPDATE SET
+                        cuartil = EXCLUDED.cuartil,
+                        sjr = EXCLUDED.sjr,
+                        h_index = EXCLUDED.h_index,
+                        total_docs = EXCLUDED.total_docs,
+                        total_docs_3years = EXCLUDED.total_docs_3years,
+                        total_citas_3years = EXCLUDED.total_citas_3years,
+                        citas_por_doc = EXCLUDED.citas_por_doc,
+                        categorias = EXCLUDED.categorias
+                    RETURNING id
+                """, (
+                    journal.get("source_id"),
+                    journal.get("anio"),
+                    journal.get("cuartil"),
+                    journal.get("sjr"),
+                    journal.get("h_index"),
+                    journal.get("total_docs"),
+                    journal.get("total_docs_3years"),
+                    journal.get("total_citas_3years"),
+                    journal.get("citas_por_doc"),
+                    json.dumps(journal.get("categorias")),
+                ))
 
-    def get_scopus_by_source_id(self, source_id: str) -> Optional[dict]:
-        try:
-            with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "SELECT issn, eissn FROM scopus_records WHERE source_id = %s",
-                    (source_id,)
-                )
-                row = cur.fetchone()
-                return dict(row) if row else None
+                self.conn.commit()
+                return True
+
         except psycopg2.Error as err:
-            logger.error(f"error buscando scopus source_id {source_id}: {err}")
+            self.conn.rollback()
+            logger.error(f"error guardando scimago_anual: {err}")
+            return False
+        
+
+    def find_scimago_by_issn(self, issn: str) -> Optional[dict]:
+        try:
+            cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur.execute("""
+                SELECT 
+                    r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
+                    r.editorial, r.pais, r.region, r.open_access, r.coverage,
+                    r.areas_tematicas,
+                    json_agg(
+                        json_build_object(
+                            'anio', a.anio,
+                            'cuartil', a.cuartil,
+                            'sjr', a.sjr,
+                            'h_index', a.h_index,
+                            'total_docs', a.total_docs,
+                            'total_docs_3years', a.total_docs_3years,
+                            'total_citas_3years', a.total_citas_3years,
+                            'citas_por_doc', a.citas_por_doc,
+                            'categorias', a.categorias
+                        ) ORDER BY a.anio
+                    ) AS metricas_anuales
+                FROM scimago_records r
+                JOIN scimago_anual a ON r.source_id = a.source_id
+                WHERE r.issn_print = %s OR r.eissn = %s
+                GROUP BY r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
+                         r.editorial, r.pais, r.region, r.open_access, r.coverage,
+                         r.areas_tematicas
+            """, (issn, issn))
+            row = cur.fetchone()
+            cur.close()
+            return dict(row) if row else None
+        except psycopg2.Error as err:
+            logger.error(f"error buscando scimago por issn {issn}: {err}")
             return None

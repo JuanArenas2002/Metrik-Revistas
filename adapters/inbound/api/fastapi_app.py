@@ -92,3 +92,24 @@ def trigger_etl_scimago(background_tasks: BackgroundTasks):
     """
     background_tasks.add_task(ejecutar_etl_scimago)
     return {"mensaje": "ETL de SCImago iniciado en segundo plano"}
+
+
+@app.get("/revistas/{issn}")
+def get_revista_by_issn(issn: str):
+    """
+    Retorna información y métricas anuales de una revista por ISSN.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        revista = repo.find_scimago_by_issn(issn)
+        if not revista:
+            raise HTTPException(status_code=404, detail="Revista no encontrada")
+        return revista
+    except HTTPException:
+        raise
+    except Exception as err:
+        logger.error(f"Error buscando revista {issn}: {err}")
+        raise HTTPException(status_code=500, detail="Error interno")
+    finally:
+        repo.desconectar()
