@@ -1,5 +1,6 @@
 import logging
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from typing import Optional
+from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
 from dotenv import load_dotenv
 from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
 from adapters.outbound.database.postgresql_adapter import PostgreSQLJournalRepository
@@ -100,14 +101,19 @@ def trigger_etl_scimago(background_tasks: BackgroundTasks):
 
 
 @app.get("/revistas/{issn}")
-def get_revista_by_issn(issn: str):
+def get_revista_by_issn(
+    issn: str,
+    anio: Optional[int] = Query(None, description="Año de publicación del artículo para filtrar métricas")
+):
     """
-    Retorna información y métricas anuales de una revista por ISSN.
+    Retorna información y métricas de una revista por ISSN.
+    Si se pasa ?anio=YYYY devuelve además metrica_del_anio con los datos
+    de ese año (o el más reciente disponible menor o igual al año pedido).
     """
     repo = PostgreSQLJournalRepository()
     try:
         repo.conectar()
-        revista = repo.find_revista_by_issn(issn)
+        revista = repo.find_revista_by_issn(issn, anio=anio)
         if not revista:
             raise HTTPException(status_code=404, detail="Revista no encontrada")
         return revista
