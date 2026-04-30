@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS openalex_records (
     topics                      JSONB,
     counts_by_year              JSONB,
     ods                         JSONB,
+    apc_usd                     INTEGER,
+    apc_moneda                  VARCHAR(10),
+    apc_precio                  NUMERIC(10, 2),
     raw_data                    JSONB,
     extraido_en                 TIMESTAMP DEFAULT NOW()
 );
@@ -171,3 +174,134 @@ CREATE TABLE IF NOT EXISTS scimago_anual (
 
 CREATE INDEX IF NOT EXISTS idx_scimago_anual_source ON scimago_anual(source_id);
 CREATE INDEX IF NOT EXISTS idx_scimago_anual_anio ON scimago_anual(anio);
+
+-- Tabla de títulos de Scopus (Excel Mar. 2026)
+CREATE TABLE IF NOT EXISTS scopus_excelMar (
+    id                   SERIAL PRIMARY KEY,
+    source_id            VARCHAR(50) UNIQUE NOT NULL,
+    titulo               VARCHAR(500),
+    issn                 VARCHAR(20),
+    eissn                VARCHAR(20),
+    activa               BOOLEAN,
+    coverage             VARCHAR(200),
+    descontinuada_scopus BOOLEAN,
+    idiomas              VARCHAR(200),
+    medline              BOOLEAN,
+    open_access          VARCHAR(50),
+    articles_in_press    BOOLEAN,
+    source_type          VARCHAR(50),
+    editorial            VARCHAR(300),
+    asjc_codes           VARCHAR(500),
+    areas_tematicas      JSONB,
+    extraido_en          TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_scopus_excel_issn ON scopus_excelMar(issn);
+CREATE INDEX IF NOT EXISTS idx_scopus_excel_eissn ON scopus_excelMar(eissn);
+CREATE INDEX IF NOT EXISTS idx_scopus_excel_source_type ON scopus_excelMar(source_type);
+
+-- Tabla de registros de Latindex
+CREATE TABLE IF NOT EXISTS latindex_records (
+    id                      SERIAL PRIMARY KEY,
+    issn_busqueda           VARCHAR(20) UNIQUE,
+    folio                   VARCHAR(20),
+    titulo                  VARCHAR(500),
+    pais                    VARCHAR(100),
+    situacion               VARCHAR(50),
+    anio_inicio             INTEGER,
+    anio_termino            INTEGER,
+    frecuencia              VARCHAR(100),
+    otros_titulos           VARCHAR(500),
+    issn                    VARCHAR(20),
+    idioma                  VARCHAR(200),
+    tema                    VARCHAR(200),
+    subtema                 VARCHAR(200),
+    organismo_responsable   VARCHAR(500),
+    editorial               VARCHAR(300),
+    ciudad                  VARCHAR(100),
+    estado_provincia        VARCHAR(100),
+    correo                  VARCHAR(200),
+    datos_contacto          VARCHAR(300),
+    naturaleza_publicacion  VARCHAR(200),
+    naturaleza_organismo    VARCHAR(200),
+    indizaciones            TEXT,
+    derechos_uso            VARCHAR(300),
+    cargos                  VARCHAR(300),
+    arbitrada               BOOLEAN,
+    acceso_abierto          BOOLEAN,
+    centro_acopio           VARCHAR(100),
+    fecha_ingreso           VARCHAR(20),
+    fecha_modificacion      VARCHAR(20),
+    extraido_en             TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_latindex_issn ON latindex_records(issn);
+CREATE INDEX IF NOT EXISTS idx_latindex_folio ON latindex_records(folio);
+
+-- Tabla de cobertura de Scopus Excel
+CREATE TABLE IF NOT EXISTS scopus_coverage (
+    id          SERIAL PRIMARY KEY,
+    source_id   VARCHAR(50) NOT NULL REFERENCES scopus_excelMar(source_id),
+    anio_inicio INTEGER,
+    anio_fin    INTEGER,
+    UNIQUE(source_id, anio_inicio, anio_fin)
+);
+
+CREATE INDEX IF NOT EXISTS idx_scopus_coverage_source ON scopus_coverage(source_id);
+CREATE INDEX IF NOT EXISTS idx_scopus_coverage_anios ON scopus_coverage(anio_inicio, anio_fin);
+
+CREATE TABLE IF NOT EXISTS issn_portal_records (
+    id                  SERIAL PRIMARY KEY,
+    issn_busqueda       VARCHAR(20) UNIQUE,
+    issn                VARCHAR(20),
+    issn_l              VARCHAR(20),
+    titulo              VARCHAR(500),
+    tipo                VARCHAR(100),
+    frecuencia          VARCHAR(100),
+    fechas_publicacion  VARCHAR(100),
+    estado              VARCHAR(50),
+    pais                VARCHAR(100),
+    idioma              VARCHAR(200),
+    subjects            TEXT,
+    archival_status     TEXT,
+    fecha_creacion      VARCHAR(20),
+    fecha_modificacion  VARCHAR(20),
+    centro_responsable  VARCHAR(100),
+    extraido_en         TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS fuente_cobertura (
+    id              SERIAL PRIMARY KEY,
+    issn_busqueda   VARCHAR(20) NOT NULL REFERENCES issn_portal_records(issn_busqueda),
+    nombre          VARCHAR(100),
+    url             VARCHAR(500),
+    UNIQUE(issn_busqueda, nombre)
+);
+
+CREATE INDEX IF NOT EXISTS idx_issn_portal_issn ON issn_portal_records(issn);
+CREATE INDEX IF NOT EXISTS idx_fuente_cobertura_issn ON fuente_cobertura(issn_busqueda);
+
+CREATE TABLE IF NOT EXISTS doaj_records (
+    id                      SERIAL PRIMARY KEY,
+    doaj_id                 VARCHAR(100) UNIQUE,
+    eissn                   VARCHAR(20),
+    pissn                   VARCHAR(20),
+    titulo                  VARCHAR(500),
+    editorial               VARCHAR(300),
+    pais                    VARCHAR(100),
+    idiomas                 TEXT,
+    subjects                TEXT,
+    licencia                VARCHAR(100),
+    tiene_apc               BOOLEAN,
+    apc_max                 JSONB,
+    apc_url                 VARCHAR(500),
+    anio_inicio_oa          INTEGER,
+    tipo_revision           VARCHAR(200),
+    keywords                TEXT,
+    created_date            VARCHAR(30),
+    last_updated            VARCHAR(30),
+    extraido_en             TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_doaj_eissn ON doaj_records(eissn);
+CREATE INDEX IF NOT EXISTS idx_doaj_pissn ON doaj_records(pissn);

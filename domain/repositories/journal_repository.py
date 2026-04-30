@@ -6,16 +6,16 @@ class JournalRepository(ABC):
     """Puerto: Contrato para persistencia de revistas"""
 
     @abstractmethod
-    def find_by_issn(self, issn: str) -> Optional[dict]:
-        """Buscar revista por ISSN"""
+    def find_openalex_by_issn(self, issn: str) -> Optional[dict]:
+        """Buscar revista en openalex por ISSN"""
         pass
 
     @abstractmethod
-    def save(self, journal: dict) -> dict:
-        """Guardar o actualizar revista"""
+    def save_openalex(self, journal: dict) -> dict:
+        """Guardar o actualizar revista de openalex"""
         pass
 
     @abstractmethod
-    def find_by_id(self, journal_id: int) -> Optional[dict]:
-        """Buscar revista por ID"""
+    def find_openalex_by_id(self, journal_id: int) -> Optional[dict]:
+        """Buscar revista en openalex por ID"""
         pass
