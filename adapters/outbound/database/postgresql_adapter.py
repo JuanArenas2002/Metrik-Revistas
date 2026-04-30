@@ -321,7 +321,7 @@ class PostgreSQLJournalRepository(JournalRepository):
             return False
         
 
-    def find_revista_by_issn(self, issn: str) -> Optional[dict]:
+    def find_revista_by_issn(self, issn: str, anio: Optional[int] = None) -> Optional[dict]:
         try:
             issn_limpio = issn.replace('-', '').strip()
             issn_con_guion = f"{issn_limpio[:4]}-{issn_limpio[4:]}" if len(issn_limpio) == 8 else issn_limpio
@@ -384,6 +384,19 @@ class PostgreSQLJournalRepository(JournalRepository):
                 return None
 
             resultado = dict(row)
+
+            if anio is not None and resultado.get("metricas_anuales"):
+                metricas = resultado["metricas_anuales"]
+                metrica = next((m for m in metricas if m.get("anio") == anio), None)
+                if not metrica:
+                    anteriores = [m for m in metricas if m.get("anio") and m["anio"] <= anio]
+                    metrica = max(anteriores, key=lambda m: m["anio"]) if anteriores else None
+                if not metrica:
+                    metrica = max(metricas, key=lambda m: m.get("anio", 0), default=None)
+                resultado["metrica_del_anio"] = metrica
+                resultado["anio_consultado"] = anio
+                resultado["anio_encontrado"] = metrica["anio"] if metrica else None
+
             resultado["fuentes"] = {
                 "source_id": "SCImago",
                 "titulo": "SCImago",
@@ -411,7 +424,7 @@ class PostgreSQLJournalRepository(JournalRepository):
         except psycopg2.Error as err:
             logger.error(f"error buscando revista por issn {issn}: {err}")
             return None
-        
+
 
     def save_scopus_excel(self, journal: dict) -> bool:
         try:
