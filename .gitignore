@@ -1,33 +1,48 @@
-# Variables de entorno (contiene contraseñas y API keys)
 .env
+.env.*
 
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
+
+_pycache_/
+*.py[cod]
+*$py.class
+*.so
+
 .Python
-*.egg-info/
-dist/
 build/
+dist/
+*.egg-info/
 
-# Virtual environment
-venv/
-env/
-.venv/
 
-# Testing
 .pytest_cache/
 .coverage
 htmlcov/
 
-# IDEs
+
+venv/
+env/
+.venv/
+
+
 .vscode/
 .idea/
 
-# Logs
+
 *.log
 
+
+*.sqlite3
+
+
+*.csv
+*.xlsx
+*.parquet
+*.json
+*.gz
+*.zip
+
+# Backups específicos
 adapters/outbound/database/backup/
-scripts/*.csv
-scripts/*.xlsx
+
+
+.DS_Store
+Thumbs.db
