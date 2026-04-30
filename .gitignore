@@ -27,3 +27,7 @@ htmlcov/
 
 # Logs
 *.log
+
+adapters/outbound/database/backup/
+scripts/*.csv
+scripts/*.xlsx
