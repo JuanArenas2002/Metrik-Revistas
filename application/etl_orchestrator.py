@@ -38,13 +38,14 @@ class ETLOrchestrator:
         return False
 
     def run_etl(self):
-        sources = self.external_source.fetch_journals(self.ror_id)
+        sources = self.external_source.fetch_journals()  # sin ror_id
         if not sources:
             logger.info("No se encontraron revistas en openalex")
             return
 
         guardadas = 0
         errores = 0
+        total = len(sources)
 
         for i, source in enumerate(sources):
             resultado = None
@@ -65,7 +66,57 @@ class ETLOrchestrator:
 
         self.journal_repo.registrar_log(
             fuente="OPENALEX",
-            query=self.ror_id,
+            query="all",
+            estado="exitoso" if errores == 0 else "parcial",
+            registros=guardadas,
+            mensaje=f"guardadas: {guardadas}, errores: {errores}"
+        )
+
+    def _procesar_openalex_actualizar(self, i, source, total):
+        journal_id = source.get("id")
+
+        if not journal_id:
+            return None
+
+        details = self.external_source.fetch_metrics(journal_id)
+        if not details:
+            return False
+
+        saved = self.journal_repo.save_openalex(details)
+        if saved:
+            logger.info(f"({i+1}/{total}) {details.get('display_name')}")
+            return True
+        return False
+
+    def run_etl_openalex_actualizar(self):
+        sources = self.external_source.fetch_journals()
+        if not sources:
+            logger.info("No se encontraron revistas en OpenAlex")
+            return
+
+        guardadas = 0
+        errores = 0
+        total = len(sources)
+
+        logger.info(f"Iniciando actualizacion OpenAlex para {total} revistas")
+
+        for i, source in enumerate(sources):
+            try:
+                resultado = self._procesar_openalex_actualizar(i, source, total)
+                if resultado is True:
+                    guardadas += 1
+                elif resultado is False:
+                    errores += 1
+            except Exception:
+                exc = sys.exc_info()[1]
+                logger.error(f"Error en {source.get('id')}: {exc}")
+                errores += 1
+
+        logger.info(f"Actualizacion OpenAlex listo - guardadas: {guardadas}, errores: {errores}")
+
+        self.journal_repo.registrar_log(
+            fuente="OPENALEX_ACTUALIZACION",
+            query="all",
             estado="exitoso" if errores == 0 else "parcial",
             registros=guardadas,
             mensaje=f"guardadas: {guardadas}, errores: {errores}"
@@ -393,11 +444,61 @@ class ETLOrchestrator:
             registros=guardadas,
             mensaje=f"guardadas: {guardadas}, no encontradas: {no_encontradas}, errores: {errores}"
     )
+    
+    def _procesar_issn_portal_actualizar(self, i, issn, total):
+        datos = self.external_source.fetch_metrics(issn)
+        if not datos:
+            return None
+
+        saved = self.journal_repo.save_issn_portal(datos)
+        if saved:
+            logger.info(f"({i+1}/{total}) {datos.get('titulo')}")
+            return True
+        return False
+
+    def run_etl_issn_portal_actualizar(self):
+        issns = self.journal_repo.get_todos_issns()
+        if not issns:
+            logger.info("No se encontraron ISSNs para actualizar en portal ISSN")
+            return
+
+        guardadas = 0
+        errores = 0
+        no_encontradas = 0
+        total = len(issns)
+
+        logger.info(f"Iniciando actualizacion portal ISSN para {total} ISSNs")
+
+        for i, issn in enumerate(issns):
+            try:
+                resultado = self._procesar_issn_portal_actualizar(i, issn, total)
+                if resultado is True:
+                    guardadas += 1
+                elif resultado is False:
+                    errores += 1
+                else:
+                    no_encontradas += 1
+            except Exception:
+                exc = sys.exc_info()[1]
+                logger.error(f"Error en ISSN {issn}: {exc}")
+                errores += 1
+
+        logger.info(f"Actualizacion portal ISSN listo - guardadas: {guardadas}, no encontradas: {no_encontradas}, errores: {errores}")
+
+        self.journal_repo.registrar_log(
+            fuente="ISSN_PORTAL_ACTUALIZACION",
+            query="todos_issns",
+            estado="exitoso" if errores == 0 else "parcial",
+            registros=guardadas,
+            mensaje=f"guardadas: {guardadas}, no encontradas: {no_encontradas}, errores: {errores}"
+        )
         
     def _procesar_doaj(self, i, row, total):
         datos = self.external_source.parsear_revista(row)
 
         if not datos.get("doaj_id"):
+            if i < 3:
+                logger.error(f"doaj_id vacio en fila {i}: {datos}")
             return False
 
         saved = self.journal_repo.save_doaj(datos)

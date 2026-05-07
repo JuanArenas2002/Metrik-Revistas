@@ -90,7 +90,7 @@ def ejecutar_etl_scimago():
         repo.desconectar()
 
 
-@app.post("/etl/scimago")
+@app.post("/etl/scimago-excel")
 def trigger_etl_scimago(background_tasks: BackgroundTasks):
     """
     Dispara el ETL de SCImago en segundo plano.

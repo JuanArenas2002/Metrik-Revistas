@@ -305,3 +305,18 @@ CREATE TABLE IF NOT EXISTS doaj_records (
 
 CREATE INDEX IF NOT EXISTS idx_doaj_eissn ON doaj_records(eissn);
 CREATE INDEX IF NOT EXISTS idx_doaj_pissn ON doaj_records(pissn);
+
+CREATE TABLE IF NOT EXISTS revistas_logs (
+    id              SERIAL PRIMARY KEY,
+    issn            VARCHAR(20),
+    eissn           VARCHAR(20),
+    fuente          VARCHAR(50),
+    campo           VARCHAR(100),
+    valor_anterior  TEXT,
+    valor_nuevo     TEXT,
+    fecha_cambio    TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_revistas_logs_issn ON revistas_logs(issn);
+CREATE INDEX IF NOT EXISTS idx_revistas_logs_eissn ON revistas_logs(eissn);
+CREATE INDEX IF NOT EXISTS idx_revistas_logs_fuente ON revistas_logs(fuente);

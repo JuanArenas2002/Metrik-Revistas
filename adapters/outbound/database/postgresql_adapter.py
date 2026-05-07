@@ -19,7 +19,7 @@ class PostgreSQLJournalRepository(JournalRepository):
 
     def conectar(self):
         try:
-            self.conn = psycopg2.connect(self.connection_url)
+            self.conn = psycopg2.connect(self.connection_url, options="-c client_encoding=UTF8")
             logger.info("conexion establecida")
         except psycopg2.Error as err:
             logger.error(f"error al conectar: {err}")
@@ -397,6 +397,60 @@ class PostgreSQLJournalRepository(JournalRepository):
                 resultado["anio_consultado"] = anio
                 resultado["anio_encontrado"] = metrica["anio"] if metrica else None
 
+                        # Buscar APC
+            apc_usd = None
+            apc_fuente = None
+
+            # Primero intentar OpenAlex
+            cur2 = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cur2.execute("""
+                SELECT o.apc_usd
+                FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (%s, %s)
+                AND o.apc_usd IS NOT NULL
+                LIMIT 1
+            """, (issn_limpio, issn_con_guion))
+            oa_row = cur2.fetchone()
+            cur2.close()
+
+            if oa_row and oa_row.get("apc_usd"):
+                apc_usd = oa_row["apc_usd"]
+                apc_fuente = "OpenAlex"
+            else:
+                # Intentar DOAJ
+                cur3 = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                cur3.execute("""
+                    SELECT apc_max
+                    FROM doaj_records
+                    WHERE eissn IN (%s, %s) OR pissn IN (%s, %s)
+                    AND apc_max IS NOT NULL
+                    LIMIT 1
+                """, (issn_limpio, issn_con_guion, issn_limpio, issn_con_guion))
+                doaj_row = cur3.fetchone()
+                cur3.close()
+
+                if doaj_row and doaj_row.get("apc_max"):
+                    try:
+                        from forex_python.converter import CurrencyRates
+                        c = CurrencyRates()
+                        apc_texto = doaj_row["apc_max"].strip()
+                        # intentar extraer valor numérico y moneda
+                        import re
+                        match = re.search(r'(\d+(?:\.\d+)?)\s*([A-Z]{3})', apc_texto)
+                        if match:
+                            valor = float(match.group(1))
+                            moneda = match.group(2)
+                            if moneda == "USD":
+                                apc_usd = int(valor)
+                            else:
+                                apc_usd = int(c.convert(moneda, 'USD', valor))
+                            apc_fuente = "DOAJ"
+                    except Exception as err:
+                        logger.error(f"error convirtiendo APC: {err}")
+
+            resultado["apc_usd"] = apc_usd
+
             resultado["fuentes"] = {
                 "source_id": "SCImago",
                 "titulo": "SCImago",
@@ -416,7 +470,8 @@ class PostgreSQLJournalRepository(JournalRepository):
                 "derechos_uso": "Latindex",
                 "arbitrada": "Latindex",
                 "notas": "Latindex",
-                "cobertura": "Scopus"
+                "cobertura": "Scopus",
+                "apc_usd": apc_fuente if apc_fuente else "No disponible"
             }
 
             return resultado
@@ -625,55 +680,85 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.rollback()
             logger.error(f"error guardando coverage {source_id}: {err}")
             return False
+        
     def save_issn_portal(self, journal: dict) -> bool:
         try:
-            with self.conn.cursor() as cur:
+            issn_busqueda = journal.get("issn_busqueda")
+
+            nuevos = {
+                "titulo": journal.get("titulo"),
+                "tipo": journal.get("tipo"),
+                "frecuencia": journal.get("frecuencia"),
+                "estado": journal.get("estado"),
+                "pais": journal.get("pais"),
+                "idioma": journal.get("idioma"),
+                "subjects": journal.get("subjects"),
+                "archival_status": journal.get("archival_status"),
+                "fecha_modificacion": journal.get("fecha_modificacion"),
+            }
+
+            with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 cur.execute("""
-                    INSERT INTO issn_portal_records (
-                        issn_busqueda, issn, issn_l, titulo, tipo, frecuencia,
-                        fechas_publicacion, estado, pais, idioma, subjects,
-                        archival_status, fecha_creacion, fecha_modificacion, centro_responsable
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s
-                    )
-                    ON CONFLICT (issn_busqueda) DO UPDATE SET
-                        titulo = EXCLUDED.titulo,
-                        tipo = EXCLUDED.tipo,
-                        frecuencia = EXCLUDED.frecuencia,
-                        estado = EXCLUDED.estado,
-                        pais = EXCLUDED.pais,
-                        idioma = EXCLUDED.idioma,
-                        subjects = EXCLUDED.subjects,
-                        archival_status = EXCLUDED.archival_status,
-                        fecha_modificacion = EXCLUDED.fecha_modificacion,
-                        extraido_en = NOW()
-                    """, (
-                    journal.get("issn_busqueda"),
-                    journal.get("issn"),
-                    journal.get("issn_l"),
-                    journal.get("titulo"),
-                    journal.get("tipo"),
-                    journal.get("frecuencia"),
-                    journal.get("fechas_publicacion"),
-                    journal.get("estado"),
-                    journal.get("pais"),
-                    journal.get("idioma"),
-                    journal.get("subjects"),
-                    journal.get("archival_status"),
-                    journal.get("fecha_creacion"),
-                    journal.get("fecha_modificacion"),
-                    journal.get("centro_responsable"),
-                ))
-                self.conn.commit()
+                    SELECT titulo, tipo, frecuencia, estado, pais, idioma,
+                       subjects, archival_status, fecha_modificacion, issn
+                    FROM issn_portal_records WHERE issn_busqueda = %s
+                """, (issn_busqueda,))
+                existente = cur.fetchone()
 
-                # guardar fuentes de cobertura
-                covered_by = journal.get("covered_by", [])
-                if covered_by:
-                    self.save_fuente_cobertura(journal.get("issn_busqueda"), covered_by)
+            if existente:
+                issn = existente.get("issn")
+                for campo, valor_nuevo in nuevos.items():
+                    valor_anterior = existente.get(campo)
+                    if str(valor_anterior) != str(valor_nuevo) and not (valor_anterior is None and valor_nuevo is None):
+                        self.registrar_cambio(issn_busqueda, issn, "ISSN_PORTAL", campo, valor_anterior, valor_nuevo)
 
-                return True
+                with self.conn.cursor() as cur:
+                    cur.execute("""
+                        UPDATE issn_portal_records SET
+                            titulo = %s, tipo = %s, frecuencia = %s,
+                            estado = %s, pais = %s, idioma = %s,
+                            subjects = %s, archival_status = %s,
+                            fecha_modificacion = %s, extraido_en = NOW()
+                        WHERE issn_busqueda = %s
+                        """, (
+                        nuevos["titulo"], nuevos["tipo"], nuevos["frecuencia"],
+                        nuevos["estado"], nuevos["pais"], nuevos["idioma"],
+                        nuevos["subjects"], nuevos["archival_status"],
+                        nuevos["fecha_modificacion"], issn_busqueda
+                    ))
+            else:
+                with self.conn.cursor() as cur:
+                    cur.execute("""
+                        INSERT INTO issn_portal_records (
+                            issn_busqueda, issn, issn_l, titulo, tipo, frecuencia,
+                            fechas_publicacion, estado, pais, idioma, subjects,
+                            archival_status, fecha_creacion, fecha_modificacion, centro_responsable
+                        ) VALUES (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s
+                        )
+                        """, (
+                        issn_busqueda,
+                        journal.get("issn"),
+                        journal.get("issn_l"),
+                        nuevos["titulo"], nuevos["tipo"], nuevos["frecuencia"],
+                        journal.get("fechas_publicacion"),
+                        nuevos["estado"], nuevos["pais"], nuevos["idioma"],
+                        nuevos["subjects"], nuevos["archival_status"],
+                        journal.get("fecha_creacion"),
+                        nuevos["fecha_modificacion"],
+                        journal.get("centro_responsable"),
+                        ))
+
+            self.conn.commit()
+
+            covered_by = journal.get("covered_by", [])
+            if covered_by:
+                self.save_fuente_cobertura(issn_busqueda, covered_by)
+
+            return True
+
         except psycopg2.Error as err:
             self.conn.rollback()
             logger.error(f"error guardando issn_portal: {err}")
@@ -782,7 +867,7 @@ class PostgreSQLJournalRepository(JournalRepository):
                     journal.get("subjects"),
                     journal.get("licencia"),
                     journal.get("tiene_apc"),
-                    json.dumps(journal.get("apc_max")) if journal.get("apc_max") else None,
+                    journal.get("apc_max"),
                     journal.get("apc_url"),
                     journal.get("anio_inicio_oa"),
                     journal.get("tipo_revision"),
@@ -796,3 +881,31 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.rollback()
             logger.error(f"error guardando doaj: {err}")
             return False
+        
+    def get_cuartil_por_issn_anio(self, issn_limpio: str, issn_con_guion: str, anio: int) -> Optional[str]:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    SELECT a.cuartil
+                    FROM scimago_anual a
+                    JOIN scimago_records r ON a.source_id = r.source_id
+                    WHERE (r.issn_print IN (%s, %s) OR r.eissn IN (%s, %s))
+                    AND a.anio = %s
+                    LIMIT 1
+                """, (issn_limpio, issn_con_guion, issn_limpio, issn_con_guion, anio))
+                row = cur.fetchone()
+                return row[0] if row else None
+        except psycopg2.Error as err:
+            logger.error(f"error buscando cuartil: {err}")
+            return None
+        
+    def registrar_cambio(self, issn: str, eissn: str, fuente: str, campo: str, valor_anterior, valor_nuevo) -> None:
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO revistas_logs (issn, eissn, fuente, campo, valor_anterior, valor_nuevo)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (issn, eissn, fuente, campo, str(valor_anterior) if valor_anterior is not None else None, str(valor_nuevo) if valor_nuevo is not None else None))
+            self.conn.commit()
+        except psycopg2.Error as err:
+            logger.error(f"error registrando cambio: {err}")
