@@ -193,7 +193,7 @@ class ETLOrchestrator:
         total_guardadas = 0
         total_errores = 0
 
-        for anio in range(2020, 2026):
+        for anio in range(2018, 2026):
             rows = self.external_source.fetch_journals(anio)
             if not rows:
                 logger.info(f"No se encontraron revistas en el CSV de SCImago {anio}")
@@ -226,7 +226,7 @@ class ETLOrchestrator:
 
         self.journal_repo.registrar_log(
             fuente="SCIMAGO",
-            query="CSV_2020-2025",
+            query="CSV_2018-2025",
             estado="exitoso" if total_errores == 0 else "parcial",
             registros=total_guardadas,
             mensaje=f"guardadas: {total_guardadas}, errores: {total_errores}"

@@ -1,4 +1,8 @@
 import logging
+import pandas as pd
+import io
+from fastapi import UploadFile, File
+from fastapi.responses import StreamingResponse
 from typing import Optional
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
 from dotenv import load_dotenv
@@ -12,6 +16,7 @@ from adapters.outbound.external_sources.latindex_adapter import LatindexAdapter
 from adapters.outbound.external_sources.latindex_excel_adapter import LatindexExcelAdapter
 from adapters.outbound.external_sources.issn_portal_adapter import ISSNPortalAdapter
 from adapters.outbound.external_sources.doaj_adapter import DoajAdapter
+
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(message)s")
@@ -95,6 +100,7 @@ def trigger_etl_scimago(background_tasks: BackgroundTasks):
     """
     Dispara el ETL de SCImago en segundo plano.
     Extrae cuartiles, SJR y métricas históricas para todas las revistas.
+    Se descargó el excel en: https://www.scimagojr.com/journalrank.php
     """
     background_tasks.add_task(ejecutar_etl_scimago)
     return {"mensaje": "ETL de SCImago iniciado en segundo plano"}
@@ -142,7 +148,7 @@ def ejecutar_etl_scopus_excel():
 def trigger_etl_scopus_excel(background_tasks: BackgroundTasks):
     """
     Dispara el ETL del Excel de Scopus Mar. 2026 en segundo plano.
-    Se descargó en: https://www.elsevier.com/products/scopus/content
+    Se descargó el excel en: https://www.elsevier.com/products/scopus/content
     """
     background_tasks.add_task(ejecutar_etl_scopus_excel)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
@@ -212,10 +218,11 @@ def trigger_etl_issn_portal(background_tasks: BackgroundTasks):
     background_tasks.add_task(ejecutar_etl_issn_portal)
     return {"mensaje": "ETL de portal ISSN iniciado en segundo plano"}
 
-@app.post("/etl/doaj")
+@app.post("/etl/doaj-excel")
 def etl_doaj():
     """
     ETL DOAJ. Extrae revistas del DOAJ y las guarda en la BD.
+    Se descargó el excel en: https://doaj.org/csv
     """
     try:
         adapter = DoajAdapter()
@@ -227,5 +234,88 @@ def etl_doaj():
     except Exception as err:
         logger.error(f"Error ETL DOAJ: {err}")
         raise HTTPException(status_code=500, detail="Error en ETL DOAJ")
+    finally:
+        repo.desconectar()
+
+@app.post("/revistas/proyectar")
+def proyectar_cuartiles(file: UploadFile = File(...)):
+    """
+    Recibe un CSV.
+    Para las filas con ano=2026 busca el cuartil de 2025 en SCImago
+    y agrega una columna 'proyectada'.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        contenido = file.file.read()
+        df = pd.read_csv(io.BytesIO(contenido), encoding='utf-8-sig')
+
+        def buscar_cuartil(row):
+            try:
+                ano = int(float(str(row.get('ano', '')).strip()))
+            except:
+                return None
+            if ano != 2026:
+                return None
+            issn = str(row.get('issn', '')).strip()
+            if not issn:
+                 return None
+            issn_limpio = issn.replace('-', '').strip()
+            issn_con_guion = f"{issn_limpio[:4]}-{issn_limpio[4:]}" if len(issn_limpio) == 8 else issn_limpio
+            return repo.get_cuartil_por_issn_anio(issn_limpio, issn_con_guion, 2025)
+
+        df['proyectada'] = df.apply(buscar_cuartil, axis=1)
+
+        output = io.BytesIO()
+        df['ano'] = df['ano'].apply(lambda x: str(int(float(x))) if pd.notna(x) and str(x).strip() != '' else '')
+        df.to_csv(output, index=False, encoding='utf-8-sig')
+        output.seek(0)
+
+        return StreamingResponse(
+            output,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=proyectado.csv"}
+        )
+    except Exception as err:
+        logger.error(f"Error proyectando cuartiles: {err}")
+        raise HTTPException(status_code=500, detail="Error procesando archivo")
+    finally:
+        repo.desconectar()
+
+@app.patch("/etl/openalex/actualizar")
+def actualizar_openalex():
+    """
+    Actualiza revistas existentes en OpenAlex y busca nuevas
+    """
+    try:
+        from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
+        adapter = OpenAlexAdapter()
+        repo = PostgreSQLJournalRepository()
+        repo.conectar()
+        orchestrator = ETLOrchestrator(adapter, repo)
+        orchestrator.run_etl()
+        return {"status": "ok"}
+    except Exception as err:
+        logger.error(f"Error actualizando OpenAlex: {err}")
+        raise HTTPException(status_code=500, detail="Error en actualización OpenAlex")
+    finally:
+        repo.desconectar()
+
+@app.patch("/etl/issn-portal/actualizar")
+def actualizar_issn_portal():
+    """
+    Actualiza registros existentes en portal ISSN y busca nuevos
+    """
+    try:
+        from adapters.outbound.external_sources.issn_portal_adapter import ISSNPortalAdapter
+        adapter = ISSNPortalAdapter()
+        repo = PostgreSQLJournalRepository()
+        repo.conectar()
+        orchestrator = ETLOrchestrator(adapter, repo)
+        orchestrator.run_etl_issn_portal()
+        return {"status": "ok"}
+    except Exception as err:
+        logger.error(f"Error actualizando portal ISSN: {err}")
+        raise HTTPException(status_code=500, detail="Error en actualización portal ISSN")
     finally:
         repo.desconectar()
