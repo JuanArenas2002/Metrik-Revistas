@@ -40,7 +40,7 @@ env/
 *.json
 *.gz
 *.zip
-
+*.md
 # Backups específicos
 adapters/outbound/database/backup/
 
