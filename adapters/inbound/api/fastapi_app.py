@@ -3,8 +3,9 @@ import pandas as pd
 import io
 from fastapi import UploadFile, File
 from fastapi.responses import StreamingResponse
-from typing import Optional
+from typing import Optional, List
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
+from pydantic import BaseModel
 from dotenv import load_dotenv
 from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
 from adapters.outbound.database.postgresql_adapter import PostgreSQLJournalRepository
@@ -106,7 +107,57 @@ def trigger_etl_scimago(background_tasks: BackgroundTasks):
     return {"mensaje": "ETL de SCImago iniciado en segundo plano"}
 
 
-@app.get("/revistas/{issn}")
+class ScimagoScraperRequest(BaseModel):
+    issns: List[str]
+
+
+class RevistaResumen(BaseModel):
+    source_id: Optional[str]
+    titulo: Optional[str]
+    issn_print: Optional[str]
+    eissn: Optional[str]
+    editorial: Optional[str]
+    pais: Optional[str]
+    areas_tematicas: Optional[List[str]]
+
+
+class BusquedaRevistaResponse(BaseModel):
+    total: int
+    resultados: List[RevistaResumen]
+
+
+def ejecutar_scimago_scraper(issns: list):
+    from adapters.outbound.external_sources.scimago_scraper_adapter import SCImagoScraperAdapter
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        scraper = SCImagoScraperAdapter()
+        etl = ETLOrchestrator(scraper, repo)
+        resultado = etl.run_etl_scimago_scraper(issns)
+        logger.info(f"Scraping SCImago completado: {resultado}")
+    except Exception as err:
+        logger.error(f"Error en scraping SCImago: {err}")
+    finally:
+        repo.desconectar()
+
+
+@app.post("/etl/scimago-scraper")
+def trigger_scimago_scraper(request: ScimagoScraperRequest, background_tasks: BackgroundTasks):
+    """
+    Scraping directo de scimagojr.com por ISSN(s).
+    Extrae datos de una o más revistas y sus métricas anuales directamente del sitio.
+    Body JSON: {"issns": ["1234-5678", "2345-6789"]}
+    """
+    if not request.issns:
+        raise HTTPException(status_code=400, detail="Debe proporcionar al menos un ISSN")
+    background_tasks.add_task(ejecutar_scimago_scraper, request.issns)
+    return {
+        "mensaje": f"Scraping SCImago iniciado para {len(request.issns)} ISSN(s)",
+        "issns": request.issns,
+    }
+
+
+@app.get("/revistas/{issn}", tags=["Revistas"], summary="Obtener revista por ISSN")
 def get_revista_by_issn(
     issn: str,
     anio: Optional[int] = Query(None, description="Año de publicación del artículo para filtrar métricas")
@@ -130,6 +181,38 @@ def get_revista_by_issn(
         raise HTTPException(status_code=500, detail="Error interno")
     finally:
         repo.desconectar()
+
+@app.get(
+    "/revistas",
+    response_model=BusquedaRevistaResponse,
+    tags=["Revistas"],
+    summary="Buscar revistas por nombre",
+    responses={
+        200: {"description": "Lista de revistas que coinciden con el término de búsqueda"},
+        400: {"description": "El parámetro q debe tener al menos 3 caracteres"},
+        500: {"description": "Error interno del servidor"},
+    },
+)
+def buscar_revistas_por_nombre(
+    q: str = Query(..., min_length=3, description="Nombre o fragmento del nombre de la revista (mínimo 3 caracteres)")
+):
+    """
+    Busca revistas cuyo título contenga el texto indicado en `q` (búsqueda insensible a mayúsculas).
+
+    - **q**: fragmento del nombre, mínimo 3 caracteres.
+    - Retorna hasta 20 resultados ordenados alfabéticamente por título.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        resultados = repo.search_revistas_by_nombre(q)
+        return {"total": len(resultados), "resultados": resultados}
+    except Exception as err:
+        logger.error(f"Error buscando revistas por nombre '{q}': {err}")
+        raise HTTPException(status_code=500, detail="Error interno")
+    finally:
+        repo.desconectar()
+
 
 def ejecutar_etl_scopus_excel():
     repo = PostgreSQLJournalRepository()

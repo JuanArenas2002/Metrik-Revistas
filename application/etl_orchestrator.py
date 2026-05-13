@@ -232,6 +232,47 @@ class ETLOrchestrator:
             mensaje=f"guardadas: {total_guardadas}, errores: {total_errores}"
         )
 
+    def run_etl_scimago_scraper(self, issns: list) -> dict:
+        guardadas = 0
+        errores = 0
+
+        resultados = self.external_source.scrapear_issns(issns)
+
+        for datos in resultados:
+            metricas = datos.pop("metricas", [])
+            datos.pop("issn_buscado", None)
+
+            if not datos.get("source_id"):
+                errores += 1
+                continue
+
+            saved = self.journal_repo.save_scimago(datos)
+            if not saved:
+                logger.error(f"Error guardando scimago record source_id={datos.get('source_id')}")
+                errores += 1
+                continue
+
+            metricas_ok = 0
+            for metrica in metricas:
+                metrica["source_id"] = datos["source_id"]
+                if self.journal_repo.save_scimago_anual(metrica):
+                    metricas_ok += 1
+
+            logger.info(f"Guardado: {datos.get('titulo')} — {metricas_ok} años de métricas")
+            guardadas += 1
+
+        no_encontradas = len(issns) - len(resultados)
+
+        self.journal_repo.registrar_log(
+            fuente="SCIMAGO_SCRAPER",
+            query=",".join(issns[:10]) + ("..." if len(issns) > 10 else ""),
+            estado="exitoso" if errores == 0 else "parcial",
+            registros=guardadas,
+            mensaje=f"guardadas: {guardadas}, errores: {errores}, no_encontradas: {no_encontradas}"
+        )
+
+        return {"guardadas": guardadas, "errores": errores, "no_encontradas": no_encontradas}
+
     def _procesar_scopus_excel(self, i, row, total):
         datos = self.external_source.parsear_revista(row)
 

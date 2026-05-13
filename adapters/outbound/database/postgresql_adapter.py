@@ -481,6 +481,22 @@ class PostgreSQLJournalRepository(JournalRepository):
             return None
 
 
+    def search_revistas_by_nombre(self, q: str, limit: int = 20) -> List[dict]:
+        try:
+            with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute("""
+                    SELECT source_id, titulo, issn_print, eissn, editorial, pais, areas_tematicas
+                    FROM scimago_records
+                    WHERE titulo ILIKE %s
+                    ORDER BY titulo
+                    LIMIT %s
+                """, (f"%{q}%", limit))
+                rows = cur.fetchall()
+                return [dict(r) for r in rows]
+        except psycopg2.Error as err:
+            logger.error(f"error buscando revistas por nombre '{q}': {err}")
+            return []
+
     def save_scopus_excel(self, journal: dict) -> bool:
         try:
             with self.conn.cursor() as cur:
