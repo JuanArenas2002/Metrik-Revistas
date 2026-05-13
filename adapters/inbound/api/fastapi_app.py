@@ -1,6 +1,11 @@
 import logging
-from typing import Optional
+import pandas as pd
+import io
+from fastapi import UploadFile, File
+from fastapi.responses import StreamingResponse
+from typing import Optional, List
 from fastapi import FastAPI, BackgroundTasks, HTTPException, Query
+from pydantic import BaseModel
 from dotenv import load_dotenv
 from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
 from adapters.outbound.database.postgresql_adapter import PostgreSQLJournalRepository
@@ -12,6 +17,7 @@ from adapters.outbound.external_sources.latindex_adapter import LatindexAdapter
 from adapters.outbound.external_sources.latindex_excel_adapter import LatindexExcelAdapter
 from adapters.outbound.external_sources.issn_portal_adapter import ISSNPortalAdapter
 from adapters.outbound.external_sources.doaj_adapter import DoajAdapter
+
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(message)s")
@@ -90,17 +96,68 @@ def ejecutar_etl_scimago():
         repo.desconectar()
 
 
-@app.post("/etl/scimago")
+@app.post("/etl/scimago-excel")
 def trigger_etl_scimago(background_tasks: BackgroundTasks):
     """
     Dispara el ETL de SCImago en segundo plano.
     Extrae cuartiles, SJR y métricas históricas para todas las revistas.
+    Se descargó el excel en: https://www.scimagojr.com/journalrank.php
     """
     background_tasks.add_task(ejecutar_etl_scimago)
     return {"mensaje": "ETL de SCImago iniciado en segundo plano"}
 
 
-@app.get("/revistas/{issn}")
+class ScimagoScraperRequest(BaseModel):
+    issns: List[str]
+
+
+class RevistaResumen(BaseModel):
+    source_id: Optional[str]
+    titulo: Optional[str]
+    issn_print: Optional[str]
+    eissn: Optional[str]
+    editorial: Optional[str]
+    pais: Optional[str]
+    areas_tematicas: Optional[List[str]]
+
+
+class BusquedaRevistaResponse(BaseModel):
+    total: int
+    resultados: List[RevistaResumen]
+
+
+def ejecutar_scimago_scraper(issns: list):
+    from adapters.outbound.external_sources.scimago_scraper_adapter import SCImagoScraperAdapter
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        scraper = SCImagoScraperAdapter()
+        etl = ETLOrchestrator(scraper, repo)
+        resultado = etl.run_etl_scimago_scraper(issns)
+        logger.info(f"Scraping SCImago completado: {resultado}")
+    except Exception as err:
+        logger.error(f"Error en scraping SCImago: {err}")
+    finally:
+        repo.desconectar()
+
+
+@app.post("/etl/scimago-scraper")
+def trigger_scimago_scraper(request: ScimagoScraperRequest, background_tasks: BackgroundTasks):
+    """
+    Scraping directo de scimagojr.com por ISSN(s).
+    Extrae datos de una o más revistas y sus métricas anuales directamente del sitio.
+    Body JSON: {"issns": ["1234-5678", "2345-6789"]}
+    """
+    if not request.issns:
+        raise HTTPException(status_code=400, detail="Debe proporcionar al menos un ISSN")
+    background_tasks.add_task(ejecutar_scimago_scraper, request.issns)
+    return {
+        "mensaje": f"Scraping SCImago iniciado para {len(request.issns)} ISSN(s)",
+        "issns": request.issns,
+    }
+
+
+@app.get("/revistas/{issn}", tags=["Revistas"], summary="Obtener revista por ISSN")
 def get_revista_by_issn(
     issn: str,
     anio: Optional[int] = Query(None, description="Año de publicación del artículo para filtrar métricas")
@@ -125,6 +182,38 @@ def get_revista_by_issn(
     finally:
         repo.desconectar()
 
+@app.get(
+    "/revistas",
+    response_model=BusquedaRevistaResponse,
+    tags=["Revistas"],
+    summary="Buscar revistas por nombre",
+    responses={
+        200: {"description": "Lista de revistas que coinciden con el término de búsqueda"},
+        400: {"description": "El parámetro q debe tener al menos 3 caracteres"},
+        500: {"description": "Error interno del servidor"},
+    },
+)
+def buscar_revistas_por_nombre(
+    q: str = Query(..., min_length=3, description="Nombre o fragmento del nombre de la revista (mínimo 3 caracteres)")
+):
+    """
+    Busca revistas cuyo título contenga el texto indicado en `q` (búsqueda insensible a mayúsculas).
+
+    - **q**: fragmento del nombre, mínimo 3 caracteres.
+    - Retorna hasta 20 resultados ordenados alfabéticamente por título.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        resultados = repo.search_revistas_by_nombre(q)
+        return {"total": len(resultados), "resultados": resultados}
+    except Exception as err:
+        logger.error(f"Error buscando revistas por nombre '{q}': {err}")
+        raise HTTPException(status_code=500, detail="Error interno")
+    finally:
+        repo.desconectar()
+
+
 def ejecutar_etl_scopus_excel():
     repo = PostgreSQLJournalRepository()
     try:
@@ -142,7 +231,7 @@ def ejecutar_etl_scopus_excel():
 def trigger_etl_scopus_excel(background_tasks: BackgroundTasks):
     """
     Dispara el ETL del Excel de Scopus Mar. 2026 en segundo plano.
-    Se descargó en: https://www.elsevier.com/products/scopus/content
+    Se descargó el excel en: https://www.elsevier.com/products/scopus/content
     """
     background_tasks.add_task(ejecutar_etl_scopus_excel)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
@@ -212,10 +301,11 @@ def trigger_etl_issn_portal(background_tasks: BackgroundTasks):
     background_tasks.add_task(ejecutar_etl_issn_portal)
     return {"mensaje": "ETL de portal ISSN iniciado en segundo plano"}
 
-@app.post("/etl/doaj")
+@app.post("/etl/doaj-excel")
 def etl_doaj():
     """
     ETL DOAJ. Extrae revistas del DOAJ y las guarda en la BD.
+    Se descargó el excel en: https://doaj.org/csv
     """
     try:
         adapter = DoajAdapter()
@@ -227,5 +317,88 @@ def etl_doaj():
     except Exception as err:
         logger.error(f"Error ETL DOAJ: {err}")
         raise HTTPException(status_code=500, detail="Error en ETL DOAJ")
+    finally:
+        repo.desconectar()
+
+@app.post("/revistas/proyectar")
+def proyectar_cuartiles(file: UploadFile = File(...)):
+    """
+    Recibe un CSV.
+    Para las filas con ano=2026 busca el cuartil de 2025 en SCImago
+    y agrega una columna 'proyectada'.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        contenido = file.file.read()
+        df = pd.read_csv(io.BytesIO(contenido), encoding='utf-8-sig')
+
+        def buscar_cuartil(row):
+            try:
+                ano = int(float(str(row.get('ano', '')).strip()))
+            except:
+                return None
+            if ano != 2026:
+                return None
+            issn = str(row.get('issn', '')).strip()
+            if not issn:
+                 return None
+            issn_limpio = issn.replace('-', '').strip()
+            issn_con_guion = f"{issn_limpio[:4]}-{issn_limpio[4:]}" if len(issn_limpio) == 8 else issn_limpio
+            return repo.get_cuartil_por_issn_anio(issn_limpio, issn_con_guion, 2025)
+
+        df['proyectada'] = df.apply(buscar_cuartil, axis=1)
+
+        output = io.BytesIO()
+        df['ano'] = df['ano'].apply(lambda x: str(int(float(x))) if pd.notna(x) and str(x).strip() != '' else '')
+        df.to_csv(output, index=False, encoding='utf-8-sig')
+        output.seek(0)
+
+        return StreamingResponse(
+            output,
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=proyectado.csv"}
+        )
+    except Exception as err:
+        logger.error(f"Error proyectando cuartiles: {err}")
+        raise HTTPException(status_code=500, detail="Error procesando archivo")
+    finally:
+        repo.desconectar()
+
+@app.patch("/etl/openalex/actualizar")
+def actualizar_openalex():
+    """
+    Actualiza revistas existentes en OpenAlex y busca nuevas
+    """
+    try:
+        from adapters.outbound.external_sources.openalex_adapter import OpenAlexAdapter
+        adapter = OpenAlexAdapter()
+        repo = PostgreSQLJournalRepository()
+        repo.conectar()
+        orchestrator = ETLOrchestrator(adapter, repo)
+        orchestrator.run_etl()
+        return {"status": "ok"}
+    except Exception as err:
+        logger.error(f"Error actualizando OpenAlex: {err}")
+        raise HTTPException(status_code=500, detail="Error en actualización OpenAlex")
+    finally:
+        repo.desconectar()
+
+@app.patch("/etl/issn-portal/actualizar")
+def actualizar_issn_portal():
+    """
+    Actualiza registros existentes en portal ISSN y busca nuevos
+    """
+    try:
+        from adapters.outbound.external_sources.issn_portal_adapter import ISSNPortalAdapter
+        adapter = ISSNPortalAdapter()
+        repo = PostgreSQLJournalRepository()
+        repo.conectar()
+        orchestrator = ETLOrchestrator(adapter, repo)
+        orchestrator.run_etl_issn_portal()
+        return {"status": "ok"}
+    except Exception as err:
+        logger.error(f"Error actualizando portal ISSN: {err}")
+        raise HTTPException(status_code=500, detail="Error en actualización portal ISSN")
     finally:
         repo.desconectar()
