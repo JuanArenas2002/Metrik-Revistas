@@ -324,6 +324,7 @@ class PostgreSQLJournalRepository(JournalRepository):
     def find_revista_by_issn(self, issn: str, anio: Optional[int] = None) -> Optional[dict]:
         try:
             issn_limpio = issn.replace('-', '').strip()
+            issn_limpio = issn_limpio.zfill(8)  # rellenar con ceros a la izquierda hasta 8 dígitos
             issn_con_guion = f"{issn_limpio[:4]}-{issn_limpio[4:]}" if len(issn_limpio) == 8 else issn_limpio
 
             cur = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
@@ -351,6 +352,7 @@ class PostgreSQLJournalRepository(JournalRepository):
                     l.derechos_uso,
                     l.arbitrada,
                     l.notas,
+                    l.frecuencia,
                     (
                         SELECT json_agg(json_build_object(
                             'anio_inicio', sc.anio_inicio,
@@ -371,7 +373,8 @@ class PostgreSQLJournalRepository(JournalRepository):
                     r.editorial, r.pais, r.region, r.open_access, r.coverage,
                     r.areas_tematicas,
                     l.organismo_responsable, l.naturaleza_publicacion,
-                    l.indizaciones, l.derechos_uso, l.arbitrada, l.notas
+                    l.indizaciones, l.derechos_uso, l.arbitrada, l.notas,
+                    l.frecuencia
             """, (
                 issn_limpio, issn_con_guion, issn_limpio, issn_con_guion,
                 issn_limpio, issn_con_guion, issn_limpio, issn_con_guion,
@@ -470,6 +473,7 @@ class PostgreSQLJournalRepository(JournalRepository):
                 "derechos_uso": "Latindex",
                 "arbitrada": "Latindex",
                 "notas": "Latindex",
+                "frecuencia": "Latindex",
                 "cobertura": "Scopus",
                 "apc_usd": apc_fuente if apc_fuente else "No disponible"
             }
