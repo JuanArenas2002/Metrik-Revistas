@@ -8,6 +8,61 @@ logger = logging.getLogger(__name__)
 
 SCRIPTS_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts'))
 
+_INDICES_CONOCIDOS = sorted([
+    "ERIH PLUS (European Reference Index for the Humanities and Social Sciences)",
+    "Iresie (Indice de Revistas de Educación Superior e Investigación Educativa)",
+    "LILACS (Literatura Latino-Americana e do Caribe em Ciências da Saúde)",
+    "Clase (Citas Latinoamericanas en Ciencias Sociales y Humanidades)",
+    "ASFA (Aquatic Sciences and Fisheries Abstracts)",
+    "Clasificación Integrada de Revistas Científicas (CIRC)",
+    "BIBLIBLAT. Bibliografía Latinoamericana",
+    "Latin American Journals Online (LAMJOL)",
+    "Directory of Open Access Journals (DOAJ)",
+    "Emerging Sources Citation Index (ESCI)",
+    "HLAS (Handbook of Latin American Studies)",
+    "Núcleo Básico de Revistas Argentinas",
+    "Science Citation Index Expanded",
+    "Social Sciences Citation Index",
+    "Arts & Humanities Citation Index",
+    "Current Contents: Life Sciences",
+    "Latindex-Catálogo",
+    "Latindex-Directorio",
+    "Biological Abstracts",
+    "Philosopher's Index",
+    "Zoological Record",
+    "Excerpta Medica",
+    "Biosis Previews",
+    "Informe Académico",
+    "Google Scholar",
+    "InDICEs-CSIC",
+    "PsycINFO",
+    "PSICODOC",
+    "DIALNET",
+    "Redalyc",
+    "Medline",
+    "SciELO",
+    "Scopus",
+    "Ulrich's",
+    "EMBASE",
+    "ROAD",
+    "MIAR",
+], key=len, reverse=True)
+
+
+def parsear_indizaciones(val: str):
+    if not val:
+        return None
+    texto = str(val).strip()
+    encontrados = []
+    for nombre in _INDICES_CONOCIDOS:
+        if nombre in texto:
+            encontrados.append(nombre)
+            texto = texto.replace(nombre, "")
+    resto = texto.strip()
+    if resto:
+        encontrados.append(resto)
+    return encontrados if encontrados else None
+
 
 class LatindexExcelAdapter(ExternalSourceService):
 
@@ -77,7 +132,7 @@ class LatindexExcelAdapter(ExternalSourceService):
             "datos_contacto": limpiar(row.get('Datos de contacto:')),
             "naturaleza_publicacion": limpiar(row.get('Naturaleza de la publicación:')),
             "naturaleza_organismo": limpiar(row.get('Naturaleza del organismo responsable:')),
-            "indizaciones": limpiar(row.get('Indizaciones:')),
+            "indizaciones": parsear_indizaciones(row.get('Indizaciones:')),
             "derechos_uso": limpiar(row.get('Derechos de uso:')),
             "cargos": limpiar(row.get('Cargos:')),
             "arbitrada": es_si(row.get('Revista arbitrada:')),

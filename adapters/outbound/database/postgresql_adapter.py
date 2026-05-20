@@ -388,6 +388,13 @@ class PostgreSQLJournalRepository(JournalRepository):
 
             resultado = dict(row)
 
+            indizaciones_raw = resultado.get("indizaciones")
+            if indizaciones_raw:
+                try:
+                    resultado["indizaciones"] = json.loads(indizaciones_raw)
+                except (ValueError, TypeError):
+                    resultado["indizaciones"] = [i.strip() for i in indizaciones_raw.split('\n') if i.strip()]
+
             if anio is not None and resultado.get("metricas_anuales"):
                 metricas = resultado["metricas_anuales"]
                 metrica = next((m for m in metricas if m.get("anio") == anio), None)
@@ -617,7 +624,7 @@ class PostgreSQLJournalRepository(JournalRepository):
                     journal.get("datos_contacto"),
                     journal.get("naturaleza_publicacion"),
                     journal.get("naturaleza_organismo"),
-                    journal.get("indizaciones"),
+                    json.dumps(journal.get("indizaciones"), ensure_ascii=False) if isinstance(journal.get("indizaciones"), list) else journal.get("indizaciones"),
                     journal.get("derechos_uso"),
                     journal.get("cargos"),
                     journal.get("arbitrada"),
