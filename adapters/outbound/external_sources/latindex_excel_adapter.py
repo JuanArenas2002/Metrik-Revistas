@@ -46,6 +46,17 @@ _INDICES_CONOCIDOS = sorted([
     "EMBASE",
     "ROAD",
     "MIAR",
+    "Carhus Plus",
+    "Clasificación Integrada de Revistas Científicas (CIRC)",
+    "Directory of Open Access Journals (DOAJ)",
+    "EBSCO Education Source",
+    "ERIH PLUS (European Reference Index for the Humanities and Social Sciences)",
+    "Google Scholar",
+    "Latindex-Directorio",
+    "Publindex (Indice de publicaciones seriadas científicas y tecnológicas colombianas)",
+    "Redalyc",
+    "SciELO",
+    "MIAR Mir@bel",
 ], key=len, reverse=True)
 
 

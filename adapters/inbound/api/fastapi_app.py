@@ -1,6 +1,7 @@
 import logging
 import pandas as pd
 import io
+import psycopg2.extras
 from fastapi import UploadFile, File
 from fastapi.responses import StreamingResponse
 from typing import Optional, List
@@ -156,6 +157,43 @@ def trigger_scimago_scraper(request: ScimagoScraperRequest, background_tasks: Ba
         "issns": request.issns,
     }
 
+@app.get("/revistas/filtrar", tags=["Revistas"])
+def filtrar_revistas(
+    areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
+    open_access: Optional[bool] = Query(None),
+    frecuencia: Optional[str] = Query(None),
+    cobertura_desde: Optional[int] = Query(None),
+    cobertura_hasta: Optional[int] = Query(None),
+    apc_min: Optional[int] = Query(None),
+    apc_max: Optional[int] = Query(None),
+    limit: int = Query(50, le=200),
+    offset: int = Query(0)
+):
+    """
+    Filtro avanzado de revistas. Todos los parámetros son opcionales y combinables.
+    Las áreas se ordenan por jerarquía de coincidencias.
+    """
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        areas_lista = [int(a.strip()) for a in areas.split(';')] if areas else None
+        resultado = repo.filtrar_revistas(
+            areas=areas_lista,
+            open_access=open_access,
+            frecuencia=frecuencia,
+            cobertura_desde=cobertura_desde,
+            cobertura_hasta=cobertura_hasta,
+            apc_min=apc_min,
+            apc_max=apc_max,
+            limit=limit,
+            offset=offset
+        )
+        return {"total": len(resultado), "revistas": resultado}
+    except Exception as err:
+        logger.error(f"Error filtrando revistas: {err}")
+        raise HTTPException(status_code=500, detail="Error en filtro")
+    finally:
+        repo.desconectar()
 
 @app.get("/revistas/{issn}", tags=["Revistas"], summary="Obtener revista por ISSN")
 def get_revista_by_issn(
@@ -400,5 +438,37 @@ def actualizar_issn_portal():
     except Exception as err:
         logger.error(f"Error actualizando portal ISSN: {err}")
         raise HTTPException(status_code=500, detail="Error en actualización portal ISSN")
+    finally:
+        repo.desconectar()
+
+@app.get("/tipos", tags=["Revistas"])
+def get_tipos():
+    """Retorna los tipos de publicación disponibles en scimago_records."""
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        with repo.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("SELECT DISTINCT tipo FROM scimago_records WHERE tipo IS NOT NULL ORDER BY tipo")
+            rows = cur.fetchall()
+            return {"tipos": [r["tipo"] for r in rows]}
+    except Exception as err:
+        logger.error(f"Error obteniendo tipos: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo tipos")
+    finally:
+        repo.desconectar()
+
+@app.get("/areas", tags=["Revistas"])
+def get_areas():
+    """Retorna todas las áreas temáticas disponibles para el filtro."""
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        with repo.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("SELECT id, nombre FROM scimago_areas ORDER BY nombre")
+            rows = cur.fetchall()
+            return {"areas": [dict(r) for r in rows]}
+    except Exception as err:
+        logger.error(f"Error obteniendo areas: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo areas")
     finally:
         repo.desconectar()
