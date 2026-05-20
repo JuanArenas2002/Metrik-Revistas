@@ -936,3 +936,126 @@ class PostgreSQLJournalRepository(JournalRepository):
             self.conn.commit()
         except psycopg2.Error as err:
             logger.error(f"error registrando cambio: {err}")
+
+    def filtrar_revistas(self, areas: List[int] = None, open_access: bool = None,
+                    frecuencia: str = None, cobertura_desde: int = None,
+                    cobertura_hasta: int = None, apc_min: int = None,
+                    apc_max: int = None, tipo: str = None,
+                    limit: int = 50, offset: int = 0) -> List[dict]:
+        try:
+            condiciones = []
+            params = []
+
+            # filtro open_access
+            if open_access is not None:
+                condiciones.append("r.open_access = %s")
+                params.append(open_access)
+
+            # filtro frecuencia
+            if frecuencia:
+                condiciones.append("l.frecuencia = %s")
+                params.append(frecuencia)
+
+            # filtro cobertura
+            if cobertura_desde is not None:
+                condiciones.append("""
+                    EXISTS (
+                        SELECT 1 FROM scopus_coverage sc
+                        JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                        WHERE (se.issn = r.issn_print OR se.eissn = r.eissn)
+                        AND sc.anio_inicio <= %s
+                    )
+                """)
+                params.append(cobertura_desde)
+
+            if cobertura_hasta is not None:
+                condiciones.append("""
+                    EXISTS (
+                        SELECT 1 FROM scopus_coverage sc
+                        JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                        WHERE (se.issn = r.issn_print OR se.eissn = r.eissn)
+                        AND (sc.anio_fin >= %s OR sc.anio_fin IS NULL)
+                    )
+                """)
+                params.append(cobertura_hasta)
+
+            # filtro APC
+            if apc_min is not None:
+                condiciones.append("""
+                    EXISTS (
+                        SELECT 1 FROM openalex_records o
+                        JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                        WHERE i.issn = r.issn_print AND o.apc_usd >= %s
+                    )
+                """)
+                params.append(apc_min)
+
+            if apc_max is not None:
+                condiciones.append("""
+                    EXISTS (
+                        SELECT 1 FROM openalex_records o
+                        JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                        WHERE i.issn = r.issn_print AND o.apc_usd <= %s
+                    )
+                """)
+                params.append(apc_max)
+
+            where_clause = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+
+            # filtro areas con jerarquia por coincidencias
+            if areas and len(areas) > 0:
+                areas_placeholders = ','.join(['%s'] * len(areas))
+                query = f"""
+                    SELECT 
+                        r.titulo,
+                        r.issn_print,
+                        r.eissn,
+                        r.tipo,
+                        r.areas_tematicas,
+                        r.open_access,
+                        r.pais,
+                        r.editorial,
+                        COUNT(DISTINCT sa.id) as coincidencias
+                    FROM scimago_records r
+                    LEFT JOIN latindex_records l ON (
+                        l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+                    )
+                    JOIN scimago_revista_area sra ON r.source_id = sra.source_id
+                    JOIN scimago_areas sa ON sra.area_id = sa.id
+                    WHERE sa.id IN ({areas_placeholders})
+                    {('AND ' + ' AND '.join(condiciones)) if condiciones else ''}
+                    GROUP BY r.source_id, r.titulo, r.issn_print, r.eissn,
+                        r.tipo, r.areas_tematicas, r.open_access, r.pais, r.editorial
+                    ORDER BY coincidencias DESC, r.titulo
+                    LIMIT %s OFFSET %s
+                """
+                params = list(areas) + params + [limit, offset]
+            else:
+                query = f"""
+                    SELECT 
+                        r.titulo,
+                        r.issn_print,
+                        r.eissn,
+                        r.tipo,
+                        r.areas_tematicas,
+                        r.open_access,
+                        r.pais,
+                        r.editorial 
+                    FROM scimago_records r
+                    LEFT JOIN latindex_records l ON (
+                        l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+                    )
+                    {where_clause}
+                    ORDER BY r.titulo
+                    LIMIT %s OFFSET %s
+                """
+                params = params + [limit, offset]
+
+            with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(query, params)
+                rows = cur.fetchall()
+                return [dict(r) for r in rows]
+
+        except psycopg2.Error as err:
+            logger.error(f"error filtrando revistas: {err}")
+            return []
