@@ -940,7 +940,7 @@ class PostgreSQLJournalRepository(JournalRepository):
     def filtrar_revistas(self, areas: List[int] = None, open_access: bool = None,
                     frecuencia: str = None, cobertura_desde: int = None,
                     cobertura_hasta: int = None, apc_min: int = None,
-                    apc_max: int = None, tipo: str = None,
+                    apc_max: int = None, tipo: str = None, pais: str = None,
                     limit: int = 50, offset: int = 0) -> List[dict]:
         try:
             condiciones = []
@@ -956,36 +956,47 @@ class PostgreSQLJournalRepository(JournalRepository):
                 condiciones.append("l.frecuencia = %s")
                 params.append(frecuencia)
 
-            # filtro cobertura
-            if cobertura_desde is not None:
-                condiciones.append("""
+            # filtro cobertura — overlap: periodo.inicio <= hasta AND periodo.fin >= desde
+            if cobertura_desde is not None or cobertura_hasta is not None:
+                cob_conds = ["(se.issn = r.issn_print OR se.eissn = r.eissn)"]
+                cob_params = []
+                if cobertura_hasta is not None:
+                    cob_conds.append("sc.anio_inicio <= %s")
+                    cob_params.append(cobertura_hasta)
+                if cobertura_desde is not None:
+                    cob_conds.append("(sc.anio_fin >= %s OR sc.anio_fin IS NULL)")
+                    cob_params.append(cobertura_desde)
+                condiciones.append(f"""
                     EXISTS (
                         SELECT 1 FROM scopus_coverage sc
                         JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                        WHERE (se.issn = r.issn_print OR se.eissn = r.eissn)
-                        AND sc.anio_inicio <= %s
+                        WHERE {' AND '.join(cob_conds)}
                     )
                 """)
-                params.append(cobertura_desde)
+                params.extend(cob_params)
 
-            if cobertura_hasta is not None:
-                condiciones.append("""
-                    EXISTS (
-                        SELECT 1 FROM scopus_coverage sc
-                        JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                        WHERE (se.issn = r.issn_print OR se.eissn = r.eissn)
-                        AND (sc.anio_fin >= %s OR sc.anio_fin IS NULL)
-                    )
-                """)
-                params.append(cobertura_hasta)
+            # filtro pais
+            if pais:
+                condiciones.append("r.pais = %s")
+                params.append(pais)
 
-            # filtro APC
+            # filtro tipo
+            if tipo:
+                condiciones.append("r.tipo ILIKE %s")
+                params.append(tipo)
+
+            # filtro APC (solo openalex — doaj se usa solo para mostrar el valor en el card)
             if apc_min is not None:
                 condiciones.append("""
                     EXISTS (
                         SELECT 1 FROM openalex_records o
                         JOIN revista_issn_index i ON o.id = i.openalex_record_id
-                        WHERE i.issn = r.issn_print AND o.apc_usd >= %s
+                        WHERE i.issn IN (
+                            r.issn_print,
+                            SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
+                            r.eissn,
+                            SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
+                        ) AND o.apc_usd IS NOT NULL AND o.apc_usd >= %s
                     )
                 """)
                 params.append(apc_min)
@@ -995,18 +1006,37 @@ class PostgreSQLJournalRepository(JournalRepository):
                     EXISTS (
                         SELECT 1 FROM openalex_records o
                         JOIN revista_issn_index i ON o.id = i.openalex_record_id
-                        WHERE i.issn = r.issn_print AND o.apc_usd <= %s
+                        WHERE i.issn IN (
+                            r.issn_print,
+                            SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
+                            r.eissn,
+                            SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
+                        ) AND o.apc_usd IS NOT NULL AND o.apc_usd <= %s
                     )
                 """)
                 params.append(apc_max)
 
             where_clause = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
 
+            apc_select = ""
+            if apc_min is not None or apc_max is not None:
+                apc_select = """
+                    ,(SELECT o.apc_usd FROM openalex_records o
+                      JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                      WHERE i.issn IN (
+                          r.issn_print,
+                          SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
+                          r.eissn,
+                          SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
+                      ) AND o.apc_usd IS NOT NULL
+                      LIMIT 1) as apc_usd
+                """
+
             # filtro areas con jerarquia por coincidencias
             if areas and len(areas) > 0:
                 areas_placeholders = ','.join(['%s'] * len(areas))
                 query = f"""
-                    SELECT 
+                    SELECT
                         r.titulo,
                         r.issn_print,
                         r.eissn,
@@ -1015,7 +1045,18 @@ class PostgreSQLJournalRepository(JournalRepository):
                         r.open_access,
                         r.pais,
                         r.editorial,
-                        COUNT(DISTINCT sa.id) as coincidencias
+                        COUNT(DISTINCT sa.id) as coincidencias,
+                        (SELECT json_agg(json_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio)
+                         FROM scopus_coverage sc
+                         JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                         WHERE se.issn = r.issn_print OR se.eissn = r.eissn
+                        ) as cobertura_periodos,
+                        (SELECT json_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio)
+                         FROM scimago_anual sa2
+                         WHERE sa2.source_id = r.source_id
+                         ORDER BY sa2.anio DESC LIMIT 1
+                        ) as ultima_metrica
+                        {apc_select}
                     FROM scimago_records r
                     LEFT JOIN latindex_records l ON (
                         l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
@@ -1032,7 +1073,7 @@ class PostgreSQLJournalRepository(JournalRepository):
                 params = list(areas) + params + [limit, offset]
             else:
                 query = f"""
-                    SELECT 
+                    SELECT
                         r.titulo,
                         r.issn_print,
                         r.eissn,
@@ -1040,7 +1081,18 @@ class PostgreSQLJournalRepository(JournalRepository):
                         r.areas_tematicas,
                         r.open_access,
                         r.pais,
-                        r.editorial 
+                        r.editorial,
+                        (SELECT json_agg(json_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio)
+                         FROM scopus_coverage sc
+                         JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                         WHERE se.issn = r.issn_print OR se.eissn = r.eissn
+                        ) as cobertura_periodos,
+                        (SELECT json_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio)
+                         FROM scimago_anual sa2
+                         WHERE sa2.source_id = r.source_id
+                         ORDER BY sa2.anio DESC LIMIT 1
+                        ) as ultima_metrica
+                        {apc_select}
                     FROM scimago_records r
                     LEFT JOIN latindex_records l ON (
                         l.issn_busqueda = r.issn_print OR l.issn = r.issn_print

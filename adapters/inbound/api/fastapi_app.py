@@ -162,10 +162,12 @@ def filtrar_revistas(
     areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
     open_access: Optional[bool] = Query(None),
     frecuencia: Optional[str] = Query(None),
+    tipo: Optional[str] = Query(None, description="Tipo de publicación: journal, book series, conference and proceedings, trade journal"),
     cobertura_desde: Optional[int] = Query(None),
     cobertura_hasta: Optional[int] = Query(None),
     apc_min: Optional[int] = Query(None),
     apc_max: Optional[int] = Query(None),
+    pais: Optional[str] = Query(None),
     limit: int = Query(50, le=200),
     offset: int = Query(0)
 ):
@@ -181,10 +183,12 @@ def filtrar_revistas(
             areas=areas_lista,
             open_access=open_access,
             frecuencia=frecuencia,
+            tipo=tipo,
             cobertura_desde=cobertura_desde,
             cobertura_hasta=cobertura_hasta,
             apc_min=apc_min,
             apc_max=apc_max,
+            pais=pais,
             limit=limit,
             offset=offset
         )
@@ -470,5 +474,45 @@ def get_areas():
     except Exception as err:
         logger.error(f"Error obteniendo areas: {err}")
         raise HTTPException(status_code=500, detail="Error obteniendo areas")
+    finally:
+        repo.desconectar()
+
+@app.get("/paises", tags=["Revistas"])
+def get_paises():
+    """Retorna los países disponibles en scimago_records."""
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        with repo.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("""
+                SELECT DISTINCT pais FROM scimago_records
+                WHERE pais IS NOT NULL AND pais != ''
+                ORDER BY pais
+            """)
+            rows = cur.fetchall()
+            return {"paises": [r["pais"] for r in rows]}
+    except Exception as err:
+        logger.error(f"Error obteniendo países: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo países")
+    finally:
+        repo.desconectar()
+
+@app.get("/frecuencias", tags=["Revistas"])
+def get_frecuencias():
+    """Retorna las frecuencias de publicación disponibles en latindex_records."""
+    repo = PostgreSQLJournalRepository()
+    try:
+        repo.conectar()
+        with repo.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("""
+                SELECT DISTINCT frecuencia FROM latindex_records
+                WHERE frecuencia IS NOT NULL AND frecuencia != ''
+                ORDER BY frecuencia
+            """)
+            rows = cur.fetchall()
+            return {"frecuencias": [r["frecuencia"] for r in rows]}
+    except Exception as err:
+        logger.error(f"Error obteniendo frecuencias: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo frecuencias")
     finally:
         repo.desconectar()
