@@ -5,12 +5,16 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from adapters.inbound.api.dependencies import (
     get_listar_areas_uc,
+    get_listar_cuartiles_uc,
+    get_listar_editoriales_uc,
     get_listar_frecuencias_uc,
     get_listar_paises_uc,
     get_listar_tipos_uc,
 )
 from domain.use_cases import (
     ListarAreasUseCase,
+    ListarCuartilesUseCase,
+    ListarEditorialesUseCase,
     ListarFrecuenciasUseCase,
     ListarPaisesUseCase,
     ListarTiposUseCase,
@@ -58,3 +62,23 @@ def get_frecuencias(uc: ListarFrecuenciasUseCase = Depends(get_listar_frecuencia
     except Exception as err:
         logger.error(f"Error obteniendo frecuencias: {err}")
         raise HTTPException(status_code=500, detail="Error obteniendo frecuencias")
+
+
+@router.get("/cuartiles")
+def get_cuartiles(uc: ListarCuartilesUseCase = Depends(get_listar_cuartiles_uc)):
+    """Retorna los cuartiles disponibles en scimago_anual (Q1, Q2, Q3, Q4)."""
+    try:
+        return uc.execute()
+    except Exception as err:
+        logger.error(f"Error obteniendo cuartiles: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo cuartiles")
+
+
+@router.get("/editoriales")
+def get_editoriales(uc: ListarEditorialesUseCase = Depends(get_listar_editoriales_uc)):
+    """Retorna las editoriales disponibles en scimago_records."""
+    try:
+        return uc.execute()
+    except Exception as err:
+        logger.error(f"Error obteniendo editoriales: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo editoriales")

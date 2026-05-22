@@ -30,6 +30,8 @@ from domain.use_cases import (
     EtlScopusUseCase,
     FiltrarRevistasUseCase,
     ListarAreasUseCase,
+    ListarCuartilesUseCase,
+    ListarEditorialesUseCase,
     ListarFrecuenciasUseCase,
     ListarPaisesUseCase,
     ListarTiposUseCase,
@@ -73,6 +75,14 @@ def get_listar_areas_uc() -> ListarAreasUseCase:
 
 def get_listar_frecuencias_uc() -> ListarFrecuenciasUseCase:
     return ListarFrecuenciasUseCase(_uow_factory)
+
+
+def get_listar_cuartiles_uc() -> ListarCuartilesUseCase:
+    return ListarCuartilesUseCase(_uow_factory)
+
+
+def get_listar_editoriales_uc() -> ListarEditorialesUseCase:
+    return ListarEditorialesUseCase(_uow_factory)
 
 
 def get_proyectar_uc() -> ProyectarCuartilesUseCase:

@@ -988,6 +988,21 @@ class PostgreSQLAdapter(
             )
             return [row[0] for row in cur.fetchall()]
 
+    def listar_cuartiles(self) -> List[str]:
+        # Valores fijos SCImago. Evita DISTINCT sobre toda scimago_anual.
+        return ["Q1", "Q2", "Q3", "Q4"]
+
+    def listar_editoriales(self) -> List[str]:
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT editorial FROM scimago_records
+                WHERE editorial IS NOT NULL AND editorial != ''
+                ORDER BY editorial
+                """
+            )
+            return [row[0] for row in cur.fetchall()]
+
     def filtrar(self, filtros: FiltrosRevista) -> Tuple[int, List[dict]]:
         """Filtro avanzado paginado con total real y sin N+1."""
         condiciones: List[str] = []
@@ -1054,6 +1069,23 @@ class PostgreSQLAdapter(
                 "LOWER(TRIM(r.tipo)) = LOWER(TRIM(%(tipo)s))"
             )
             params["tipo"] = filtros.tipo
+
+        if filtros.editorial:
+            # Substring match — usa trigram index si esta disponible
+            condiciones.append("r.editorial ILIKE %(editorial)s")
+            params["editorial"] = f"%{filtros.editorial.strip()}%"
+
+        if filtros.cuartiles:
+            # Cuartil de la metrica mas reciente. ORDER BY anio DESC LIMIT 1
+            # con idx_scimago_anual_source_anio_desc = 1 lookup por fila
+            condiciones.append(
+                """
+                (SELECT sa3.cuartil FROM scimago_anual sa3
+                 WHERE sa3.source_id = r.source_id
+                 ORDER BY sa3.anio DESC LIMIT 1) IN %(cuartiles)s
+                """
+            )
+            params["cuartiles"] = tuple(filtros.cuartiles)
 
         apc_exists_sql = """
             EXISTS (

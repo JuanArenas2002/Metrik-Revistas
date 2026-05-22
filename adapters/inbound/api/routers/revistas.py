@@ -32,6 +32,8 @@ def filtrar_revistas(
     apc_min: Optional[int] = Query(None),
     apc_max: Optional[int] = Query(None),
     pais: Optional[str] = Query(None),
+    cuartil: Optional[str] = Query(None, description="Cuartiles separados por ';': Q1;Q2. Aplica sobre la metrica mas reciente"),
+    editorial: Optional[str] = Query(None, description="Substring del nombre de la editorial (case-insensitive)"),
     limit: int = Query(50, le=200),
     offset: int = Query(0),
     uc: FiltrarRevistasUseCase = Depends(get_filtrar_uc),
@@ -52,6 +54,19 @@ def filtrar_revistas(
         if not areas_lista:
             raise HTTPException(status_code=400, detail="Parametro 'areas' vacio")
 
+    cuartiles_lista = None
+    if cuartil:
+        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
+        validos = {"Q1", "Q2", "Q3", "Q4"}
+        invalidos = [c for c in cuartiles_lista if c not in validos]
+        if invalidos:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Parametro 'cuartil' invalido: {invalidos}. Valores aceptados: Q1, Q2, Q3, Q4 separados por ';'",
+            )
+        if not cuartiles_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'cuartil' vacio")
+
     filtros = FiltrosRevista(
         areas=areas_lista,
         open_access=open_access,
@@ -62,6 +77,8 @@ def filtrar_revistas(
         apc_min=apc_min,
         apc_max=apc_max,
         pais=pais,
+        cuartiles=cuartiles_lista,
+        editorial=editorial,
         limit=limit,
         offset=offset,
     )

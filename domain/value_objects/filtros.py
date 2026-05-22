@@ -14,6 +14,8 @@ class FiltrosRevista:
     apc_min: Optional[int] = None
     apc_max: Optional[int] = None
     pais: Optional[str] = None
+    cuartiles: Optional[List[str]] = None
+    editorial: Optional[str] = None
     limit: int = 50
     offset: int = 0
 

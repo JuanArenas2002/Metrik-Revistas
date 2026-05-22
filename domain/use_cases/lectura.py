@@ -84,6 +84,24 @@ class ListarFrecuenciasUseCase:
             return {"frecuencias": uow.query.listar_frecuencias()}
 
 
+class ListarCuartilesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"cuartiles": uow.query.listar_cuartiles()}
+
+
+class ListarEditorialesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"editoriales": uow.query.listar_editoriales()}
+
+
 class ProyectarCuartilesUseCase:
     """
     Recibe CSV. Para filas con ano=2026 proyecta cuartil consultando SCImago 2025.

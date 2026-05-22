@@ -39,3 +39,11 @@ class RevistaQueryRepository(ABC):
     @abstractmethod
     def listar_frecuencias(self) -> List[str]:
         ...
+
+    @abstractmethod
+    def listar_cuartiles(self) -> List[str]:
+        ...
+
+    @abstractmethod
+    def listar_editoriales(self) -> List[str]:
+        ...
