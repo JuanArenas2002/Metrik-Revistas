@@ -1019,7 +1019,10 @@ class PostgreSQLAdapter(
             )
 
         if filtros.frecuencia:
-            condiciones.append("TRIM(l.frecuencia) ILIKE TRIM(%(frecuencia)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_latindex_frecuencia_lower
+            condiciones.append(
+                "LOWER(TRIM(l.frecuencia)) = LOWER(TRIM(%(frecuencia)s))"
+            )
             params["frecuencia"] = filtros.frecuencia
 
         if filtros.cobertura_desde is not None or filtros.cobertura_hasta is not None:
@@ -1039,11 +1042,17 @@ class PostgreSQLAdapter(
             """)
 
         if filtros.pais:
-            condiciones.append("TRIM(r.pais) ILIKE TRIM(%(pais)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_scimago_pais_lower
+            condiciones.append(
+                "LOWER(TRIM(r.pais)) = LOWER(TRIM(%(pais)s))"
+            )
             params["pais"] = filtros.pais
 
         if filtros.tipo:
-            condiciones.append("TRIM(r.tipo) ILIKE TRIM(%(tipo)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_scimago_tipo_lower
+            condiciones.append(
+                "LOWER(TRIM(r.tipo)) = LOWER(TRIM(%(tipo)s))"
+            )
             params["tipo"] = filtros.tipo
 
         apc_exists_sql = """
@@ -1068,114 +1077,115 @@ class PostgreSQLAdapter(
 
         where_extra = " AND ".join(condiciones) if condiciones else ""
 
-        # Uso jsonb_* en LATERAL porque el query con `areas` agrupa por estas
-        # columnas y PostgreSQL no tiene operador de igualdad para `json` puro
-        lateral_metrica = """
-            LEFT JOIN LATERAL (
-                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
-                FROM scimago_anual sa2
-                WHERE sa2.source_id = r.source_id
-                ORDER BY sa2.anio DESC
-                LIMIT 1
-            ) ultima ON TRUE
-        """
-        lateral_cobertura = """
-            LEFT JOIN LATERAL (
-                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
-                FROM scopus_coverage sc
-                JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                WHERE se.issn = r.issn_print OR se.eissn = r.eissn
-            ) cobertura ON TRUE
-        """
-        lateral_apc_oa = """
-            LEFT JOIN LATERAL (
-                SELECT o.apc_usd
-                FROM openalex_records o
-                JOIN revista_issn_index i ON o.id = i.openalex_record_id
-                WHERE i.issn IN (
-                    r.issn_print,
-                    SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
-                    r.eissn,
-                    SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
-                ) AND o.apc_usd IS NOT NULL
-                LIMIT 1
-            ) apc_oa ON TRUE
-        """
-        lateral_apc_doaj = """
-            LEFT JOIN LATERAL (
-                SELECT d.apc_max::text AS valor
-                FROM doaj_records d
-                WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
-                   OR d.pissn = r.eissn   OR d.eissn = r.issn_print
-                LIMIT 1
-            ) apc_doaj ON TRUE
-        """
-
-        select_cols = """
-            r.titulo,
-            r.issn_print,
-            r.eissn,
-            r.tipo,
-            r.areas_tematicas,
-            r.open_access,
-            (r.open_access = TRUE
-              OR l.acceso_abierto = TRUE
-              OR EXISTS (SELECT 1 FROM doaj_records d2
-                         WHERE d2.pissn = r.issn_print OR d2.eissn = r.eissn
-                            OR d2.pissn = r.eissn   OR d2.eissn = r.issn_print)
-            ) AS open_access_efectivo,
-            r.pais,
-            r.editorial,
-            cobertura.data AS cobertura_periodos,
-            ultima.data AS ultima_metrica,
-            apc_oa.apc_usd AS apc_openalex,
-            apc_doaj.valor AS apc_doaj,
-            COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display
-        """
-
-        base_from = f"""
-            FROM scimago_records r
-            LEFT JOIN latindex_records l ON (
-                l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
-            )
-            {lateral_metrica}
-            {lateral_cobertura}
-            {lateral_apc_oa}
-            {lateral_apc_doaj}
-        """
+        # Estrategia anti-N+1 + paginacion temprana:
+        #   1) CTE `pagina`: filtra + ordena + LIMIT/OFFSET sin tocar LATERAL.
+        #   2) Outer: enriquece esas <=N filas con LATERAL (metricas, cobertura, APC).
+        # Asi LATERAL se ejecuta solo N veces (no sobre el resultset completo).
 
         if filtros.areas:
             params["areas"] = tuple(filtros.areas)
             where_clause = "WHERE sa.id IN %(areas)s"
             if where_extra:
                 where_clause += f" AND {where_extra}"
-            query = f"""
+            cte = f"""
                 SELECT
-                    {select_cols},
+                    r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
+                    r.areas_tematicas, r.open_access, l.acceso_abierto,
+                    r.pais, r.editorial,
                     COUNT(DISTINCT sa.id) AS coincidencias,
                     COUNT(*) OVER() AS total_filas
-                {base_from}
+                FROM scimago_records r
+                LEFT JOIN latindex_records l ON (
+                    l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+                )
                 JOIN scimago_revista_area sra ON r.source_id = sra.source_id
                 JOIN scimago_areas sa ON sra.area_id = sa.id
                 {where_clause}
                 GROUP BY r.source_id, r.titulo, r.issn_print, r.eissn,
                     r.tipo, r.areas_tematicas, r.open_access, l.acceso_abierto,
-                    r.pais, r.editorial, cobertura.data, ultima.data,
-                    apc_oa.apc_usd, apc_doaj.valor
+                    r.pais, r.editorial
                 ORDER BY coincidencias DESC, r.titulo
                 LIMIT %(limit)s OFFSET %(offset)s
             """
         else:
             where_clause = f"WHERE {where_extra}" if where_extra else ""
-            query = f"""
+            cte = f"""
                 SELECT
-                    {select_cols},
+                    r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
+                    r.areas_tematicas, r.open_access, l.acceso_abierto,
+                    r.pais, r.editorial,
+                    NULL::bigint AS coincidencias,
                     COUNT(*) OVER() AS total_filas
-                {base_from}
+                FROM scimago_records r
+                LEFT JOIN latindex_records l ON (
+                    l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+                )
                 {where_clause}
                 ORDER BY r.titulo
                 LIMIT %(limit)s OFFSET %(offset)s
             """
+
+        query = f"""
+            WITH pagina AS (
+                {cte}
+            )
+            SELECT
+                p.titulo,
+                p.issn_print,
+                p.eissn,
+                p.tipo,
+                p.areas_tematicas,
+                p.open_access,
+                (p.open_access = TRUE
+                  OR p.acceso_abierto = TRUE
+                  OR EXISTS (SELECT 1 FROM doaj_records d2
+                             WHERE d2.pissn = p.issn_print OR d2.eissn = p.eissn
+                                OR d2.pissn = p.eissn   OR d2.eissn = p.issn_print)
+                ) AS open_access_efectivo,
+                p.pais,
+                p.editorial,
+                cobertura.data AS cobertura_periodos,
+                ultima.data AS ultima_metrica,
+                apc_oa.apc_usd AS apc_openalex,
+                apc_doaj.valor AS apc_doaj,
+                COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display,
+                p.coincidencias,
+                p.total_filas
+            FROM pagina p
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
+                FROM scimago_anual sa2
+                WHERE sa2.source_id = p.source_id
+                ORDER BY sa2.anio DESC
+                LIMIT 1
+            ) ultima ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
+                FROM scopus_coverage sc
+                JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                WHERE se.issn = p.issn_print OR se.eissn = p.eissn
+            ) cobertura ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT o.apc_usd
+                FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (
+                    p.issn_print,
+                    SUBSTR(REPLACE(p.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.issn_print,'-',''),5,4),
+                    p.eissn,
+                    SUBSTR(REPLACE(p.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.eissn,'-',''),5,4)
+                ) AND o.apc_usd IS NOT NULL
+                LIMIT 1
+            ) apc_oa ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT d.apc_max::text AS valor
+                FROM doaj_records d
+                WHERE d.pissn = p.issn_print OR d.eissn = p.eissn
+                   OR d.pissn = p.eissn   OR d.eissn = p.issn_print
+                LIMIT 1
+            ) apc_doaj ON TRUE
+            ORDER BY {("p.coincidencias DESC, p.titulo" if filtros.areas else "p.titulo")}
+        """
 
         params["limit"] = filtros.limit
         params["offset"] = filtros.offset
@@ -1190,6 +1200,8 @@ class PostgreSQLAdapter(
             for r in rows:
                 d = dict(r)
                 d.pop("total_filas", None)
+                if not filtros.areas:
+                    d.pop("coincidencias", None)
                 resultado.append(d)
             return (int(total), resultado)
 
