@@ -1068,9 +1068,11 @@ class PostgreSQLAdapter(
 
         where_extra = " AND ".join(condiciones) if condiciones else ""
 
+        # Uso jsonb_* en LATERAL porque el query con `areas` agrupa por estas
+        # columnas y PostgreSQL no tiene operador de igualdad para `json` puro
         lateral_metrica = """
             LEFT JOIN LATERAL (
-                SELECT json_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
+                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
                 FROM scimago_anual sa2
                 WHERE sa2.source_id = r.source_id
                 ORDER BY sa2.anio DESC
@@ -1079,7 +1081,7 @@ class PostgreSQLAdapter(
         """
         lateral_cobertura = """
             LEFT JOIN LATERAL (
-                SELECT json_agg(json_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
+                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
                 FROM scopus_coverage sc
                 JOIN scopus_excelmar se ON sc.source_id = se.source_id
                 WHERE se.issn = r.issn_print OR se.eissn = r.eissn
