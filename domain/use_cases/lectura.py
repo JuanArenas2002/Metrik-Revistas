@@ -1,0 +1,141 @@
+"""Use cases de lectura. Cada clase orquesta puertos para resolver un caso de uso."""
+import io
+import logging
+from typing import Optional
+
+import pandas as pd
+
+from domain.repositories import UnitOfWorkFactory
+from domain.services import IssnNormalizer
+from domain.value_objects import FiltrosRevista
+
+logger = logging.getLogger(__name__)
+
+
+class FiltrarRevistasUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, filtros: FiltrosRevista) -> dict:
+        with self._uow_factory() as uow:
+            total, revistas = uow.query.filtrar(filtros)
+        return {
+            "total": total,
+            "count": len(revistas),
+            "limit": filtros.limit,
+            "offset": filtros.offset,
+            "revistas": revistas,
+        }
+
+
+class ObtenerRevistaPorIssnUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, issn_raw: str, anio: Optional[int] = None) -> Optional[dict]:
+        issn = IssnNormalizer.normalize(issn_raw)
+        with self._uow_factory() as uow:
+            return uow.query.find_completa(issn, anio=anio)
+
+
+class BuscarRevistasPorNombreUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, q: str, limit: int = 20) -> dict:
+        with self._uow_factory() as uow:
+            resultados = uow.query.buscar_por_nombre(q, limit=limit)
+        return {"total": len(resultados), "resultados": resultados}
+
+
+class ListarPaisesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"paises": uow.query.listar_paises()}
+
+
+class ListarTiposUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"tipos": uow.query.listar_tipos()}
+
+
+class ListarAreasUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"areas": uow.query.listar_areas()}
+
+
+class ListarFrecuenciasUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"frecuencias": uow.query.listar_frecuencias()}
+
+
+class ProyectarCuartilesUseCase:
+    """
+    Recibe CSV. Para filas con ano=2026 proyecta cuartil consultando SCImago 2025.
+    Resuelve N+1: usa get_cuartiles_batch (una sola query para todos los ISSNs).
+    """
+
+    ANIO_OBJETIVO = 2026
+    ANIO_FUENTE = 2025
+
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, contenido_csv: bytes) -> io.BytesIO:
+        df = pd.read_csv(io.BytesIO(contenido_csv), encoding="utf-8-sig")
+
+        issns_objetivo = []
+        for _, row in df.iterrows():
+            ano_val = self._safe_int(row.get("ano"))
+            issn_val = row.get("issn")
+            issn_raw = str(issn_val).strip() if pd.notna(issn_val) else ""
+            if ano_val == self.ANIO_OBJETIVO and issn_raw:
+                issns_objetivo.append(IssnNormalizer.normalize(issn_raw))
+
+        mapa_cuartiles = {}
+        if issns_objetivo:
+            with self._uow_factory() as uow:
+                mapa_cuartiles = uow.query.get_cuartiles_batch(issns_objetivo, self.ANIO_FUENTE)
+
+        def resolver(row):
+            ano_val = self._safe_int(row.get("ano"))
+            if ano_val != self.ANIO_OBJETIVO:
+                return None
+            issn_val = row.get("issn")
+            issn_raw = str(issn_val).strip() if pd.notna(issn_val) else ""
+            if not issn_raw:
+                return None
+            normalizado = IssnNormalizer.normalize(issn_raw)
+            return mapa_cuartiles.get(normalizado.limpio) or mapa_cuartiles.get(normalizado.con_guion)
+
+        df["proyectada"] = df.apply(resolver, axis=1)
+
+        df["ano"] = df["ano"].apply(
+            lambda x: str(int(float(x))) if pd.notna(x) and str(x).strip() != "" else ""
+        )
+        output = io.BytesIO()
+        df.to_csv(output, index=False, encoding="utf-8-sig")
+        output.seek(0)
+        return output
+
+    @staticmethod
+    def _safe_int(value) -> Optional[int]:
+        try:
+            return int(float(str(value).strip()))
+        except (TypeError, ValueError):
+            return None
