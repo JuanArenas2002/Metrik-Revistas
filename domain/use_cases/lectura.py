@@ -97,9 +97,9 @@ class ListarEditorialesUseCase:
     def __init__(self, uow_factory: UnitOfWorkFactory):
         self._uow_factory = uow_factory
 
-    def execute(self) -> dict:
+    def execute(self, q: Optional[str] = None, limit: int = 20) -> dict:
         with self._uow_factory() as uow:
-            return {"editoriales": uow.query.listar_editoriales()}
+            return {"editoriales": uow.query.listar_editoriales(q=q, limit=limit)}
 
 
 class ProyectarCuartilesUseCase:

@@ -45,5 +45,5 @@ class RevistaQueryRepository(ABC):
         ...
 
     @abstractmethod
-    def listar_editoriales(self) -> List[str]:
-        ...
+    def listar_editoriales(self, q: Optional[str] = None, limit: int = 20) -> List[str]:
+        """Autocomplete de editoriales. Si q viene, hace ILIKE; sino lista las primeras N."""

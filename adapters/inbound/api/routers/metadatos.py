@@ -1,7 +1,8 @@
 """Endpoints de catalogos para autocompletar filtros: paises, tipos, areas, frecuencias."""
 import logging
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from adapters.inbound.api.dependencies import (
     get_listar_areas_uc,
@@ -75,10 +76,18 @@ def get_cuartiles(uc: ListarCuartilesUseCase = Depends(get_listar_cuartiles_uc))
 
 
 @router.get("/editoriales")
-def get_editoriales(uc: ListarEditorialesUseCase = Depends(get_listar_editoriales_uc)):
-    """Retorna las editoriales disponibles en scimago_records."""
+def get_editoriales(
+    q: Optional[str] = Query(None, description="Substring para autocomplete (case-insensitive)"),
+    limit: int = Query(20, ge=1, le=100, description="Maximo de candidatos (default 20)"),
+    uc: ListarEditorialesUseCase = Depends(get_listar_editoriales_uc),
+):
+    """
+    Autocomplete de editoriales.
+    - Sin `q`: devuelve las primeras `limit` editoriales en orden alfabetico.
+    - Con `q`: filtra por substring case-insensitive, prefijos primero.
+    """
     try:
-        return uc.execute()
+        return uc.execute(q=q, limit=limit)
     except Exception as err:
         logger.error(f"Error obteniendo editoriales: {err}")
         raise HTTPException(status_code=500, detail="Error obteniendo editoriales")

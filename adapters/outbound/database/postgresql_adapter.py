@@ -992,14 +992,39 @@ class PostgreSQLAdapter(
         # Valores fijos SCImago. Evita DISTINCT sobre toda scimago_anual.
         return ["Q1", "Q2", "Q3", "Q4"]
 
-    def listar_editoriales(self) -> List[str]:
+    def listar_editoriales(self, q: Optional[str] = None, limit: int = 20) -> List[str]:
+        """
+        Lista editoriales para autocomplete. Si `q` viene, filtra por substring
+        case-insensitive. Si no, devuelve las primeras `limit` editoriales en orden alfabetico.
+        """
+        if q:
+            with self.conn.cursor() as cur:
+                # GROUP BY (no DISTINCT) permite ORDER BY con CASE no presente en SELECT
+                cur.execute(
+                    """
+                    SELECT editorial FROM scimago_records
+                    WHERE editorial IS NOT NULL AND editorial != ''
+                      AND editorial ILIKE %s
+                    GROUP BY editorial
+                    ORDER BY
+                        -- prefijo primero, despues substring
+                        CASE WHEN editorial ILIKE %s THEN 0 ELSE 1 END,
+                        editorial
+                    LIMIT %s
+                    """,
+                    (f"%{q.strip()}%", f"{q.strip()}%", limit),
+                )
+                return [row[0] for row in cur.fetchall()]
+
         with self.conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT DISTINCT editorial FROM scimago_records
                 WHERE editorial IS NOT NULL AND editorial != ''
                 ORDER BY editorial
-                """
+                LIMIT %s
+                """,
+                (limit,),
             )
             return [row[0] for row in cur.fetchall()]
 
