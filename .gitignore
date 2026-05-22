@@ -3,7 +3,7 @@
 revistas.dump
 
 
-_pycache_/
+__pycache__/
 *.py[cod]
 *$py.class
 *.so
@@ -38,6 +38,7 @@ env/
 *.xlsx
 *.parquet
 *.json
+!.markdownlint.json
 *.gz
 *.zip
 
