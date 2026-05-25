@@ -4,7 +4,6 @@ from unittest.mock import MagicMock
 
 from domain.use_cases import (
     BuscarRevistasPorNombreUseCase,
-    ListarAreasUseCase,
     ListarFrecuenciasUseCase,
     ListarPaisesUseCase,
     ListarTiposUseCase,
@@ -68,11 +67,6 @@ class TestListados(unittest.TestCase):
         q = MagicMock(); q.listar_tipos.return_value = ["journal"]
         out = ListarTiposUseCase(FakeFactory(FakeUoW(q))).execute()
         self.assertEqual(out, {"tipos": ["journal"]})
-
-    def test_areas(self):
-        q = MagicMock(); q.listar_areas.return_value = [{"id": 1, "nombre": "Bio"}]
-        out = ListarAreasUseCase(FakeFactory(FakeUoW(q))).execute()
-        self.assertEqual(out, {"areas": [{"id": 1, "nombre": "Bio"}]})
 
     def test_frecuencias(self):
         q = MagicMock(); q.listar_frecuencias.return_value = ["Mensual"]

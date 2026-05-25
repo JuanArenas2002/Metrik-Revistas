@@ -5,7 +5,9 @@ from typing import List, Optional
 
 @dataclass(frozen=True)
 class FiltrosRevista:
-    areas: Optional[List[int]] = None
+    qs_broad_ids: Optional[List[int]] = None
+    qs_subject_ids: Optional[List[int]] = None
+    asjc_codes: Optional[List[str]] = None
     open_access: Optional[bool] = None
     frecuencia: Optional[str] = None
     tipo: Optional[str] = None

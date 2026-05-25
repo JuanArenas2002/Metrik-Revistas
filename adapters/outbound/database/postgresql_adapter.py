@@ -972,9 +972,105 @@ class PostgreSQLAdapter(
             )
             return [row[0] for row in cur.fetchall()]
 
-    def listar_areas(self) -> List[dict]:
+    def listar_qs_broad_areas(self) -> List[dict]:
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT id, nombre FROM scimago_areas ORDER BY nombre")
+            cur.execute("SELECT id, nombre FROM qs_broad_faculty_area ORDER BY nombre")
+            return [dict(r) for r in cur.fetchall()]
+
+    def listar_qs_subject_areas(self, broad_id: Optional[int] = None) -> List[dict]:
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if broad_id is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        qs.id,
+                        qs.nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', b.id, 'nombre', b.nombre)
+                                ORDER BY b.nombre
+                            ) FILTER (WHERE b.id IS NOT NULL),
+                            '[]'::json
+                        ) AS broads
+                    FROM qs_subject_area qs
+                    JOIN qs_subject_broad sb ON sb.qs_subject_id = qs.id
+                    LEFT JOIN qs_broad_faculty_area b ON b.id = sb.broad_id
+                    WHERE qs.id IN (
+                        SELECT qs_subject_id FROM qs_subject_broad WHERE broad_id = %s
+                    )
+                    GROUP BY qs.id, qs.nombre
+                    ORDER BY qs.nombre
+                    """,
+                    (broad_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        qs.id,
+                        qs.nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', b.id, 'nombre', b.nombre)
+                                ORDER BY b.nombre
+                            ) FILTER (WHERE b.id IS NOT NULL),
+                            '[]'::json
+                        ) AS broads
+                    FROM qs_subject_area qs
+                    LEFT JOIN qs_subject_broad sb ON sb.qs_subject_id = qs.id
+                    LEFT JOIN qs_broad_faculty_area b ON b.id = sb.broad_id
+                    GROUP BY qs.id, qs.nombre
+                    ORDER BY qs.nombre
+                    """
+                )
+            return [dict(r) for r in cur.fetchall()]
+
+    def listar_asjc_codes(self, qs_subject_id: Optional[int] = None) -> List[dict]:
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if qs_subject_id is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        a.asjc_code,
+                        a.asjc_subject_name AS nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', qs.id, 'nombre', qs.nombre)
+                                ORDER BY qs.nombre
+                            ) FILTER (WHERE qs.id IS NOT NULL),
+                            '[]'::json
+                        ) AS qs_subjects
+                    FROM asjc_classification a
+                    JOIN asjc_qs_subject aqs ON aqs.asjc_code = a.asjc_code
+                    LEFT JOIN qs_subject_area qs ON qs.id = aqs.qs_subject_id
+                    WHERE a.asjc_code IN (
+                        SELECT asjc_code FROM asjc_qs_subject WHERE qs_subject_id = %s
+                    )
+                    GROUP BY a.asjc_code, a.asjc_subject_name
+                    ORDER BY a.asjc_code
+                    """,
+                    (qs_subject_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        a.asjc_code,
+                        a.asjc_subject_name AS nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', qs.id, 'nombre', qs.nombre)
+                                ORDER BY qs.nombre
+                            ) FILTER (WHERE qs.id IS NOT NULL),
+                            '[]'::json
+                        ) AS qs_subjects
+                    FROM asjc_classification a
+                    LEFT JOIN asjc_qs_subject aqs ON aqs.asjc_code = a.asjc_code
+                    LEFT JOIN qs_subject_area qs ON qs.id = aqs.qs_subject_id
+                    GROUP BY a.asjc_code, a.asjc_subject_name
+                    ORDER BY a.asjc_code
+                    """
+                )
             return [dict(r) for r in cur.fetchall()]
 
     def listar_frecuencias(self) -> List[str]:
@@ -1132,6 +1228,56 @@ class PostgreSQLAdapter(
             condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd <= %(apc_max)s"))
             params["apc_max"] = filtros.apc_max
 
+        # Filtros jerarquicos QS / ASJC. Se combinan con AND si se reciben varios
+        # (el frontend normalmente envia solo el nivel mas fino seleccionado).
+        if filtros.qs_broad_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
+                    WHERE sb.broad_id IN %(qs_broad_ids)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["qs_broad_ids"] = tuple(filtros.qs_broad_ids)
+
+        if filtros.qs_subject_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    WHERE aqs.qs_subject_id IN %(qs_subject_ids)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["qs_subject_ids"] = tuple(filtros.qs_subject_ids)
+
+        if filtros.asjc_codes:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra ON ra.source_id = se.source_id
+                    WHERE ra.asjc_code IN %(asjc_codes)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["asjc_codes"] = tuple(filtros.asjc_codes)
+
         where_extra = " AND ".join(condiciones) if condiciones else ""
 
         # Estrategia anti-N+1 + paginacion temprana:
@@ -1139,48 +1285,21 @@ class PostgreSQLAdapter(
         #   2) Outer: enriquece esas <=N filas con LATERAL (metricas, cobertura, APC).
         # Asi LATERAL se ejecuta solo N veces (no sobre el resultset completo).
 
-        if filtros.areas:
-            params["areas"] = tuple(filtros.areas)
-            where_clause = "WHERE sa.id IN %(areas)s"
-            if where_extra:
-                where_clause += f" AND {where_extra}"
-            cte = f"""
-                SELECT
-                    r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
-                    r.areas_tematicas, r.open_access, l.acceso_abierto,
-                    r.pais, r.editorial,
-                    COUNT(DISTINCT sa.id) AS coincidencias,
-                    COUNT(*) OVER() AS total_filas
-                FROM scimago_records r
-                LEFT JOIN latindex_records l ON (
-                    l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
-                )
-                JOIN scimago_revista_area sra ON r.source_id = sra.source_id
-                JOIN scimago_areas sa ON sra.area_id = sa.id
-                {where_clause}
-                GROUP BY r.source_id, r.titulo, r.issn_print, r.eissn,
-                    r.tipo, r.areas_tematicas, r.open_access, l.acceso_abierto,
-                    r.pais, r.editorial
-                ORDER BY coincidencias DESC, r.titulo
-                LIMIT %(limit)s OFFSET %(offset)s
-            """
-        else:
-            where_clause = f"WHERE {where_extra}" if where_extra else ""
-            cte = f"""
-                SELECT
-                    r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
-                    r.areas_tematicas, r.open_access, l.acceso_abierto,
-                    r.pais, r.editorial,
-                    NULL::bigint AS coincidencias,
-                    COUNT(*) OVER() AS total_filas
-                FROM scimago_records r
-                LEFT JOIN latindex_records l ON (
-                    l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
-                )
-                {where_clause}
-                ORDER BY r.titulo
-                LIMIT %(limit)s OFFSET %(offset)s
-            """
+        where_clause = f"WHERE {where_extra}" if where_extra else ""
+        cte = f"""
+            SELECT
+                r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
+                r.areas_tematicas, r.open_access, l.acceso_abierto,
+                r.pais, r.editorial,
+                COUNT(*) OVER() AS total_filas
+            FROM scimago_records r
+            LEFT JOIN latindex_records l ON (
+                l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+            )
+            {where_clause}
+            ORDER BY r.titulo
+            LIMIT %(limit)s OFFSET %(offset)s
+        """
 
         query = f"""
             WITH pagina AS (
@@ -1206,7 +1325,6 @@ class PostgreSQLAdapter(
                 apc_oa.apc_usd AS apc_openalex,
                 apc_doaj.valor AS apc_doaj,
                 COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display,
-                p.coincidencias,
                 p.total_filas
             FROM pagina p
             LEFT JOIN LATERAL (
@@ -1241,7 +1359,7 @@ class PostgreSQLAdapter(
                    OR d.pissn = p.eissn   OR d.eissn = p.issn_print
                 LIMIT 1
             ) apc_doaj ON TRUE
-            ORDER BY {("p.coincidencias DESC, p.titulo" if filtros.areas else "p.titulo")}
+            ORDER BY p.titulo
         """
 
         params["limit"] = filtros.limit
@@ -1257,8 +1375,6 @@ class PostgreSQLAdapter(
             for r in rows:
                 d = dict(r)
                 d.pop("total_filas", None)
-                if not filtros.areas:
-                    d.pop("coincidencias", None)
                 resultado.append(d)
             return (int(total), resultado)
 

@@ -33,8 +33,16 @@ class RevistaQueryRepository(ABC):
         ...
 
     @abstractmethod
-    def listar_areas(self) -> List[dict]:
-        ...
+    def listar_qs_broad_areas(self) -> List[dict]:
+        """Las 5 QS Broad Faculty Areas (id, nombre)."""
+
+    @abstractmethod
+    def listar_qs_subject_areas(self, broad_id: Optional[int] = None) -> List[dict]:
+        """QS Subject Areas (id, nombre, broads). Si `broad_id` viene, filtra."""
+
+    @abstractmethod
+    def listar_asjc_codes(self, qs_subject_id: Optional[int] = None) -> List[dict]:
+        """ASJC codes (asjc_code, nombre, qs_subjects). Si `qs_subject_id` viene, filtra."""
 
     @abstractmethod
     def listar_frecuencias(self) -> List[str]:

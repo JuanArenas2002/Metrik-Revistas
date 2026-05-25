@@ -66,13 +66,31 @@ class ListarTiposUseCase:
             return {"tipos": uow.query.listar_tipos()}
 
 
-class ListarAreasUseCase:
+class ListarQsBroadAreasUseCase:
     def __init__(self, uow_factory: UnitOfWorkFactory):
         self._uow_factory = uow_factory
 
     def execute(self) -> dict:
         with self._uow_factory() as uow:
-            return {"areas": uow.query.listar_areas()}
+            return {"qs_broad_areas": uow.query.listar_qs_broad_areas()}
+
+
+class ListarQsSubjectAreasUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, broad_id: Optional[int] = None) -> dict:
+        with self._uow_factory() as uow:
+            return {"qs_subject_areas": uow.query.listar_qs_subject_areas(broad_id=broad_id)}
+
+
+class ListarAsjcCodesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, qs_subject_id: Optional[int] = None) -> dict:
+        with self._uow_factory() as uow:
+            return {"asjc_codes": uow.query.listar_asjc_codes(qs_subject_id=qs_subject_id)}
 
 
 class ListarFrecuenciasUseCase:

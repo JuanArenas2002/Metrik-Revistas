@@ -44,6 +44,21 @@ CREATE INDEX IF NOT EXISTS idx_openalex_apc_usd
 CREATE INDEX IF NOT EXISTS idx_issn_index_oa_id
     ON revista_issn_index (openalex_record_id);
 
+-- ============================================================
+-- Filtro QS Broad Faculty Area (qs_broad_ids)
+-- Cadena: scimago.(issn_print|eissn) -> scopus_excelmar.(issn|eissn)
+--         -> revista_asjc -> asjc_qs_subject -> qs_subject_broad
+-- ============================================================
+-- revista_asjc.PK ya cubre source_id; este es para barrido inverso (por code).
+CREATE INDEX IF NOT EXISTS idx_revista_asjc_code
+    ON revista_asjc (asjc_code);
+-- asjc_qs_subject.PK cubre (asjc_code, qs_subject_id); este es para barrido por subject.
+CREATE INDEX IF NOT EXISTS idx_asjc_qs_subject_subject
+    ON asjc_qs_subject (qs_subject_id);
+-- qs_subject_broad.PK cubre (qs_subject_id, broad_id); este es para barrido por broad.
+CREATE INDEX IF NOT EXISTS idx_qs_subject_broad_broad
+    ON qs_subject_broad (broad_id);
+
 -- recuerda ANALIZAR despues de crear:
 -- ANALYZE scimago_records;
 -- ANALYZE scimago_anual;
@@ -53,3 +68,6 @@ CREATE INDEX IF NOT EXISTS idx_issn_index_oa_id
 -- ANALYZE scopus_excelmar;
 -- ANALYZE scopus_coverage;
 -- ANALYZE openalex_records;
+-- ANALYZE revista_asjc;
+-- ANALYZE asjc_qs_subject;
+-- ANALYZE qs_subject_broad;

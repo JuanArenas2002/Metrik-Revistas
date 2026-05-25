@@ -28,6 +28,9 @@ TABLAS_ANALYZE = [
     "scopus_coverage",
     "openalex_records",
     "revista_issn_index",
+    "revista_asjc",
+    "asjc_qs_subject",
+    "qs_subject_broad",
 ]
 
 
