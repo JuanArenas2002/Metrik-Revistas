@@ -28,6 +28,58 @@ class FiltrarRevistasUseCase:
         }
 
 
+class ExportarRevistasExcelUseCase:
+    MAX_FILAS = 5000
+
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, filtros: FiltrosRevista) -> io.BytesIO:
+        exportar_filtros = FiltrosRevista(
+            areas=filtros.areas,
+            open_access=filtros.open_access,
+            frecuencia=filtros.frecuencia,
+            tipo=filtros.tipo,
+            cobertura_desde=filtros.cobertura_desde,
+            cobertura_hasta=filtros.cobertura_hasta,
+            apc_min=filtros.apc_min,
+            apc_max=filtros.apc_max,
+            pais=filtros.pais,
+            limit=self.MAX_FILAS,
+            offset=0,
+        )
+        with self._uow_factory() as uow:
+            _, revistas = uow.query.filtrar(exportar_filtros)
+
+        filas = []
+        for r in revistas:
+            metrica = r.get("ultima_metrica") or {}
+            fila = {
+                "Título": r.get("titulo"),
+                "ISSN Print": r.get("issn_print"),
+                "eISSN": r.get("eissn"),
+                "Tipo": r.get("tipo"),
+                "País": r.get("pais"),
+                "Editorial": r.get("editorial"),
+                "Open Access": r.get("open_access"),
+                "Open Access Efectivo": r.get("open_access_efectivo"),
+                "Cuartil": metrica.get("cuartil"),
+                "SJR": metrica.get("sjr"),
+                "Año Métrica": metrica.get("anio"),
+                "APC (USD)": r.get("apc_display"),
+            }
+            if r.get("coincidencias") is not None:
+                fila["Coincidencias de Áreas"] = r.get("coincidencias")
+            filas.append(fila)
+
+        df = pd.DataFrame(filas)
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Revistas")
+        output.seek(0)
+        return output
+
+
 class ObtenerRevistaPorIssnUseCase:
     def __init__(self, uow_factory: UnitOfWorkFactory):
         self._uow_factory = uow_factory
