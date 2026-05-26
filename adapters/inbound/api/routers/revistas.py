@@ -3,15 +3,18 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from adapters.inbound.api.dependencies import (
     get_buscar_uc,
+    get_exportar_excel_uc,
     get_filtrar_uc,
     get_obtener_uc,
 )
-from adapters.inbound.api.schemas import BusquedaRevistaResponse
+from adapters.inbound.api.schemas import BusquedaRevistaResponse, FiltrarRevistasResponse
 from domain.use_cases import (
     BuscarRevistasPorNombreUseCase,
+    ExportarRevistasExcelUseCase,
     FiltrarRevistasUseCase,
     ObtenerRevistaPorIssnUseCase,
 )
@@ -21,7 +24,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Revistas"])
 
 
-@router.get("/revistas/filtrar")
+@router.get("/revistas/filtrar", response_model=FiltrarRevistasResponse)
 def filtrar_revistas(
     areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
     open_access: Optional[bool] = Query(None),
@@ -70,6 +73,58 @@ def filtrar_revistas(
     except Exception as err:
         logger.error(f"Error filtrando revistas: {err}")
         raise HTTPException(status_code=500, detail="Error en filtro")
+
+
+@router.get("/revistas/filtrar/excel", summary="Exportar revistas filtradas a Excel")
+def exportar_revistas_excel(
+    areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
+    open_access: Optional[bool] = Query(None),
+    frecuencia: Optional[str] = Query(None),
+    tipo: Optional[str] = Query(None, description="Tipo de publicación: journal, book series, conference and proceedings, trade journal"),
+    cobertura_desde: Optional[int] = Query(None),
+    cobertura_hasta: Optional[int] = Query(None),
+    apc_min: Optional[int] = Query(None),
+    apc_max: Optional[int] = Query(None),
+    pais: Optional[str] = Query(None),
+    uc: ExportarRevistasExcelUseCase = Depends(get_exportar_excel_uc),
+):
+    """
+    Aplica los mismos filtros que /revistas/filtrar y devuelve un archivo Excel (.xlsx)
+    con hasta 5000 resultados para descargar.
+    """
+    areas_lista = None
+    if areas:
+        try:
+            areas_lista = [int(a.strip()) for a in areas.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Parametro 'areas' invalido: usar IDs enteros separados por ';' (ej: 14;4;21)",
+            )
+        if not areas_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'areas' vacio")
+
+    filtros = FiltrosRevista(
+        areas=areas_lista,
+        open_access=open_access,
+        frecuencia=frecuencia,
+        tipo=tipo,
+        cobertura_desde=cobertura_desde,
+        cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min,
+        apc_max=apc_max,
+        pais=pais,
+    )
+    try:
+        archivo = uc.execute(filtros)
+        return StreamingResponse(
+            archivo,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": "attachment; filename=revistas_filtradas.xlsx"},
+        )
+    except Exception as err:
+        logger.error(f"Error exportando revistas a Excel: {err}")
+        raise HTTPException(status_code=500, detail="Error generando Excel")
 
 
 @router.get("/revistas/{issn}", summary="Obtener revista por ISSN")

@@ -18,6 +18,7 @@ from domain.repositories import UnitOfWorkFactory
 from domain.use_cases import (
     BuscarRevistasPorNombreUseCase,
     EtlDoajUseCase,
+    ExportarRevistasExcelUseCase,
     EtlIssnPortalActualizarUseCase,
     EtlIssnPortalUseCase,
     EtlLatindexExcelUseCase,
@@ -49,6 +50,10 @@ def get_uow_factory() -> UnitOfWorkFactory:
 # ---- Read use cases ----
 def get_filtrar_uc() -> FiltrarRevistasUseCase:
     return FiltrarRevistasUseCase(_uow_factory)
+
+
+def get_exportar_excel_uc() -> ExportarRevistasExcelUseCase:
+    return ExportarRevistasExcelUseCase(_uow_factory)
 
 
 def get_obtener_uc() -> ObtenerRevistaPorIssnUseCase:
