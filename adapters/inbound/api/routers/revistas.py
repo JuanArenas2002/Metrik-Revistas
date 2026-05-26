@@ -26,7 +26,9 @@ router = APIRouter(tags=["Revistas"])
 
 @router.get("/revistas/filtrar", response_model=FiltrarRevistasResponse)
 def filtrar_revistas(
-    areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
+    qs_broad: Optional[str] = Query(None, description="IDs de QS Broad Faculty Area separados por ';' (ej: 1;3). Lista los IDs en GET /qs-broad"),
+    qs_subject: Optional[str] = Query(None, description="IDs de QS Subject Area separados por ';' (ej: 5;12). Lista los IDs en GET /qs-subject"),
+    asjc_code: Optional[str] = Query(None, description="ASJC Codes de 4 digitos separados por ';' (ej: 1204;2216). Lista los codes en GET /asjc"),
     open_access: Optional[bool] = Query(None),
     frecuencia: Optional[str] = Query(None),
     tipo: Optional[str] = Query(None, description="Tipo de publicación: journal, book series, conference and proceedings, trade journal"),
@@ -35,28 +37,69 @@ def filtrar_revistas(
     apc_min: Optional[int] = Query(None),
     apc_max: Optional[int] = Query(None),
     pais: Optional[str] = Query(None),
+    cuartil: Optional[str] = Query(None, description="Cuartiles separados por ';': Q1;Q2. Aplica sobre la metrica mas reciente"),
+    editorial: Optional[str] = Query(None, description="Substring del nombre de la editorial (case-insensitive)"),
     limit: int = Query(50, le=200),
     offset: int = Query(0),
     uc: FiltrarRevistasUseCase = Depends(get_filtrar_uc),
 ):
     """
-    Filtro avanzado de revistas. Todos los parámetros son opcionales y combinables.
-    Las áreas se ordenan por jerarquía de coincidencias.
+    Filtro avanzado de revistas. Todos los parametros son opcionales y combinables.
+    Para clasificacion tematica usar la cascada QS Broad -> QS Subject -> ASJC code.
     """
-    areas_lista = None
-    if areas:
+    qs_broad_lista = None
+    if qs_broad:
         try:
-            areas_lista = [int(a.strip()) for a in areas.split(";") if a.strip()]
+            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
         except ValueError:
             raise HTTPException(
                 status_code=400,
-                detail="Parametro 'areas' invalido: usar IDs enteros separados por ';' (ej: 14;4;21)",
+                detail="Parametro 'qs_broad' invalido: usar IDs enteros separados por ';' (ej: 1;3)",
             )
-        if not areas_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'areas' vacio")
+        if not qs_broad_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' vacio")
+
+    qs_subject_lista = None
+    if qs_subject:
+        try:
+            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Parametro 'qs_subject' invalido: usar IDs enteros separados por ';' (ej: 5;12)",
+            )
+        if not qs_subject_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' vacio")
+
+    asjc_codes_lista = None
+    if asjc_code:
+        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
+        invalidos = [c for c in asjc_codes_lista if not (len(c) == 4 and c.isdigit())]
+        if invalidos:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Parametro 'asjc_code' invalido: {invalidos}. Deben ser codigos numericos de 4 digitos",
+            )
+        if not asjc_codes_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'asjc_code' vacio")
+
+    cuartiles_lista = None
+    if cuartil:
+        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
+        validos = {"Q1", "Q2", "Q3", "Q4"}
+        invalidos = [c for c in cuartiles_lista if c not in validos]
+        if invalidos:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Parametro 'cuartil' invalido: {invalidos}. Valores aceptados: Q1, Q2, Q3, Q4 separados por ';'",
+            )
+        if not cuartiles_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'cuartil' vacio")
 
     filtros = FiltrosRevista(
-        areas=areas_lista,
+        qs_broad_ids=qs_broad_lista,
+        qs_subject_ids=qs_subject_lista,
+        asjc_codes=asjc_codes_lista,
         open_access=open_access,
         frecuencia=frecuencia,
         tipo=tipo,
@@ -65,6 +108,8 @@ def filtrar_revistas(
         apc_min=apc_min,
         apc_max=apc_max,
         pais=pais,
+        cuartiles=cuartiles_lista,
+        editorial=editorial,
         limit=limit,
         offset=offset,
     )
@@ -77,7 +122,6 @@ def filtrar_revistas(
 
 @router.get("/revistas/filtrar/excel", summary="Exportar revistas filtradas a Excel")
 def exportar_revistas_excel(
-    areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
     open_access: Optional[bool] = Query(None),
     frecuencia: Optional[str] = Query(None),
     tipo: Optional[str] = Query(None, description="Tipo de publicación: journal, book series, conference and proceedings, trade journal"),
@@ -92,20 +136,7 @@ def exportar_revistas_excel(
     Aplica los mismos filtros que /revistas/filtrar y devuelve un archivo Excel (.xlsx)
     con hasta 5000 resultados para descargar.
     """
-    areas_lista = None
-    if areas:
-        try:
-            areas_lista = [int(a.strip()) for a in areas.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Parametro 'areas' invalido: usar IDs enteros separados por ';' (ej: 14;4;21)",
-            )
-        if not areas_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'areas' vacio")
-
     filtros = FiltrosRevista(
-        areas=areas_lista,
         open_access=open_access,
         frecuencia=frecuencia,
         tipo=tipo,

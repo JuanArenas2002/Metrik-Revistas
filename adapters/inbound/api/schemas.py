@@ -49,6 +49,8 @@ class RevistaFiltrada(BaseModel):
     apc_openalex: Optional[int] = None
     apc_doaj: Optional[str] = None
     apc_display: Optional[str] = None
+    apc_moneda: Optional[str] = None
+    apc_precio_original: Optional[float] = None
     coincidencias: Optional[int] = None
 
 

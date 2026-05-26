@@ -5,7 +5,9 @@ from typing import List, Optional
 
 @dataclass(frozen=True)
 class FiltrosRevista:
-    areas: Optional[List[int]] = None
+    qs_broad_ids: Optional[List[int]] = None
+    qs_subject_ids: Optional[List[int]] = None
+    asjc_codes: Optional[List[str]] = None
     open_access: Optional[bool] = None
     frecuencia: Optional[str] = None
     tipo: Optional[str] = None
@@ -14,6 +16,8 @@ class FiltrosRevista:
     apc_min: Optional[int] = None
     apc_max: Optional[int] = None
     pais: Optional[str] = None
+    cuartiles: Optional[List[str]] = None
+    editorial: Optional[str] = None
     limit: int = 50
     offset: int = 0
 

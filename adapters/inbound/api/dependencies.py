@@ -30,9 +30,13 @@ from domain.use_cases import (
     EtlScopusExcelUseCase,
     EtlScopusUseCase,
     FiltrarRevistasUseCase,
-    ListarAreasUseCase,
+    ListarCuartilesUseCase,
+    ListarEditorialesUseCase,
     ListarFrecuenciasUseCase,
+    ListarAsjcCodesUseCase,
     ListarPaisesUseCase,
+    ListarQsBroadAreasUseCase,
+    ListarQsSubjectAreasUseCase,
     ListarTiposUseCase,
     ObtenerRevistaPorIssnUseCase,
     ProyectarCuartilesUseCase,
@@ -72,12 +76,28 @@ def get_listar_tipos_uc() -> ListarTiposUseCase:
     return ListarTiposUseCase(_uow_factory)
 
 
-def get_listar_areas_uc() -> ListarAreasUseCase:
-    return ListarAreasUseCase(_uow_factory)
+def get_listar_qs_broad_uc() -> ListarQsBroadAreasUseCase:
+    return ListarQsBroadAreasUseCase(_uow_factory)
+
+
+def get_listar_qs_subject_uc() -> ListarQsSubjectAreasUseCase:
+    return ListarQsSubjectAreasUseCase(_uow_factory)
+
+
+def get_listar_asjc_uc() -> ListarAsjcCodesUseCase:
+    return ListarAsjcCodesUseCase(_uow_factory)
 
 
 def get_listar_frecuencias_uc() -> ListarFrecuenciasUseCase:
     return ListarFrecuenciasUseCase(_uow_factory)
+
+
+def get_listar_cuartiles_uc() -> ListarCuartilesUseCase:
+    return ListarCuartilesUseCase(_uow_factory)
+
+
+def get_listar_editoriales_uc() -> ListarEditorialesUseCase:
+    return ListarEditorialesUseCase(_uow_factory)
 
 
 def get_proyectar_uc() -> ProyectarCuartilesUseCase:

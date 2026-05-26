@@ -36,7 +36,6 @@ class ExportarRevistasExcelUseCase:
 
     def execute(self, filtros: FiltrosRevista) -> io.BytesIO:
         exportar_filtros = FiltrosRevista(
-            areas=filtros.areas,
             open_access=filtros.open_access,
             frecuencia=filtros.frecuencia,
             tipo=filtros.tipo,
@@ -67,6 +66,8 @@ class ExportarRevistasExcelUseCase:
                 "SJR": metrica.get("sjr"),
                 "Año Métrica": metrica.get("anio"),
                 "APC (USD)": r.get("apc_display"),
+                "Moneda Original": r.get("apc_moneda"),
+                "Precio Original": r.get("apc_precio_original"),
             }
             if r.get("coincidencias") is not None:
                 fila["Coincidencias de Áreas"] = r.get("coincidencias")
@@ -118,13 +119,31 @@ class ListarTiposUseCase:
             return {"tipos": uow.query.listar_tipos()}
 
 
-class ListarAreasUseCase:
+class ListarQsBroadAreasUseCase:
     def __init__(self, uow_factory: UnitOfWorkFactory):
         self._uow_factory = uow_factory
 
     def execute(self) -> dict:
         with self._uow_factory() as uow:
-            return {"areas": uow.query.listar_areas()}
+            return {"qs_broad_areas": uow.query.listar_qs_broad_areas()}
+
+
+class ListarQsSubjectAreasUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, broad_id: Optional[int] = None) -> dict:
+        with self._uow_factory() as uow:
+            return {"qs_subject_areas": uow.query.listar_qs_subject_areas(broad_id=broad_id)}
+
+
+class ListarAsjcCodesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, qs_subject_id: Optional[int] = None) -> dict:
+        with self._uow_factory() as uow:
+            return {"asjc_codes": uow.query.listar_asjc_codes(qs_subject_id=qs_subject_id)}
 
 
 class ListarFrecuenciasUseCase:
@@ -134,6 +153,24 @@ class ListarFrecuenciasUseCase:
     def execute(self) -> dict:
         with self._uow_factory() as uow:
             return {"frecuencias": uow.query.listar_frecuencias()}
+
+
+class ListarCuartilesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self) -> dict:
+        with self._uow_factory() as uow:
+            return {"cuartiles": uow.query.listar_cuartiles()}
+
+
+class ListarEditorialesUseCase:
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    def execute(self, q: Optional[str] = None, limit: int = 20) -> dict:
+        with self._uow_factory() as uow:
+            return {"editoriales": uow.query.listar_editoriales(q=q, limit=limit)}
 
 
 class ProyectarCuartilesUseCase:

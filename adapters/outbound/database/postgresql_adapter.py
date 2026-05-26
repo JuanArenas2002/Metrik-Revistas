@@ -76,7 +76,8 @@ class PostgreSQLAdapter(
             country_name = self._get_country_name(journal.get("country_code"))
             openalex_id = journal.get("id", "").replace("https://openalex.org/", "")
 
-            apc_list = journal.get("apc_list") or {}
+            apc_prices = journal.get("apc_prices") or []
+            apc_first = apc_prices[0] if apc_prices else {}
             apc_usd_raw = journal.get("apc_usd") or {}
             apc_usd = apc_usd_raw if isinstance(apc_usd_raw, dict) else {}
             apc_usd_value = apc_usd_raw if isinstance(apc_usd_raw, int) else apc_usd.get("value")
@@ -134,8 +135,8 @@ class PostgreSQLAdapter(
                     json.dumps(journal.get("counts_by_year")),
                     json.dumps(journal.get("sustainable_development_goals")),
                     apc_usd_value,
-                    apc_list.get("currency"),
-                    apc_list.get("value"),
+                    apc_first.get("currency"),
+                    apc_first.get("price"),
                     json.dumps(journal),
                 ),
             )
@@ -836,16 +837,20 @@ class PostgreSQLAdapter(
                 resultado["anio_consultado"] = anio
                 resultado["anio_encontrado"] = metrica["anio"] if metrica else None
 
-            apc_usd, apc_fuente = self._resolver_apc(issn, cur)
+            apc_usd, apc_fuente, apc_moneda, apc_precio = self._resolver_apc(issn, cur)
             resultado["apc_usd"] = apc_usd
+            resultado["apc_moneda"] = apc_moneda
+            resultado["apc_precio_original"] = float(apc_precio) if apc_precio is not None else None
             resultado["fuentes"] = self._fuentes_metadata(apc_fuente)
 
             return resultado
 
-    def _resolver_apc(self, issn: IssnNormalizado, cur) -> Tuple[Optional[int], Optional[str]]:
+    def _resolver_apc(
+        self, issn: IssnNormalizado, cur
+    ) -> Tuple[Optional[int], Optional[str], Optional[str], Optional[float]]:
         cur.execute(
             """
-            SELECT o.apc_usd FROM openalex_records o
+            SELECT o.apc_usd, o.apc_moneda, o.apc_precio FROM openalex_records o
             JOIN revista_issn_index i ON o.id = i.openalex_record_id
             WHERE i.issn IN (%s, %s) AND o.apc_usd IS NOT NULL
             LIMIT 1
@@ -854,7 +859,7 @@ class PostgreSQLAdapter(
         )
         row = cur.fetchone()
         if row and row.get("apc_usd"):
-            return row["apc_usd"], "OpenAlex"
+            return row["apc_usd"], "OpenAlex", row.get("apc_moneda"), row.get("apc_precio")
 
         cur.execute(
             """
@@ -868,8 +873,8 @@ class PostgreSQLAdapter(
         if doaj_row and doaj_row.get("apc_max"):
             from domain.services import ApcResolver
             apc = ApcResolver.resolver(None, doaj_row["apc_max"])
-            return apc.valor_usd, apc.fuente
-        return None, None
+            return apc.valor_usd, apc.fuente, None, None
+        return None, None, None, None
 
     @staticmethod
     def _fuentes_metadata(apc_fuente: Optional[str]) -> dict:
@@ -972,9 +977,105 @@ class PostgreSQLAdapter(
             )
             return [row[0] for row in cur.fetchall()]
 
-    def listar_areas(self) -> List[dict]:
+    def listar_qs_broad_areas(self) -> List[dict]:
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT id, nombre FROM scimago_areas ORDER BY nombre")
+            cur.execute("SELECT id, nombre FROM qs_broad_faculty_area ORDER BY nombre")
+            return [dict(r) for r in cur.fetchall()]
+
+    def listar_qs_subject_areas(self, broad_id: Optional[int] = None) -> List[dict]:
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if broad_id is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        qs.id,
+                        qs.nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', b.id, 'nombre', b.nombre)
+                                ORDER BY b.nombre
+                            ) FILTER (WHERE b.id IS NOT NULL),
+                            '[]'::json
+                        ) AS broads
+                    FROM qs_subject_area qs
+                    JOIN qs_subject_broad sb ON sb.qs_subject_id = qs.id
+                    LEFT JOIN qs_broad_faculty_area b ON b.id = sb.broad_id
+                    WHERE qs.id IN (
+                        SELECT qs_subject_id FROM qs_subject_broad WHERE broad_id = %s
+                    )
+                    GROUP BY qs.id, qs.nombre
+                    ORDER BY qs.nombre
+                    """,
+                    (broad_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        qs.id,
+                        qs.nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', b.id, 'nombre', b.nombre)
+                                ORDER BY b.nombre
+                            ) FILTER (WHERE b.id IS NOT NULL),
+                            '[]'::json
+                        ) AS broads
+                    FROM qs_subject_area qs
+                    LEFT JOIN qs_subject_broad sb ON sb.qs_subject_id = qs.id
+                    LEFT JOIN qs_broad_faculty_area b ON b.id = sb.broad_id
+                    GROUP BY qs.id, qs.nombre
+                    ORDER BY qs.nombre
+                    """
+                )
+            return [dict(r) for r in cur.fetchall()]
+
+    def listar_asjc_codes(self, qs_subject_id: Optional[int] = None) -> List[dict]:
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if qs_subject_id is not None:
+                cur.execute(
+                    """
+                    SELECT
+                        a.asjc_code,
+                        a.asjc_subject_name AS nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', qs.id, 'nombre', qs.nombre)
+                                ORDER BY qs.nombre
+                            ) FILTER (WHERE qs.id IS NOT NULL),
+                            '[]'::json
+                        ) AS qs_subjects
+                    FROM asjc_classification a
+                    JOIN asjc_qs_subject aqs ON aqs.asjc_code = a.asjc_code
+                    LEFT JOIN qs_subject_area qs ON qs.id = aqs.qs_subject_id
+                    WHERE a.asjc_code IN (
+                        SELECT asjc_code FROM asjc_qs_subject WHERE qs_subject_id = %s
+                    )
+                    GROUP BY a.asjc_code, a.asjc_subject_name
+                    ORDER BY a.asjc_code
+                    """,
+                    (qs_subject_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        a.asjc_code,
+                        a.asjc_subject_name AS nombre,
+                        COALESCE(
+                            json_agg(
+                                json_build_object('id', qs.id, 'nombre', qs.nombre)
+                                ORDER BY qs.nombre
+                            ) FILTER (WHERE qs.id IS NOT NULL),
+                            '[]'::json
+                        ) AS qs_subjects
+                    FROM asjc_classification a
+                    LEFT JOIN asjc_qs_subject aqs ON aqs.asjc_code = a.asjc_code
+                    LEFT JOIN qs_subject_area qs ON qs.id = aqs.qs_subject_id
+                    GROUP BY a.asjc_code, a.asjc_subject_name
+                    ORDER BY a.asjc_code
+                    """
+                )
             return [dict(r) for r in cur.fetchall()]
 
     def listar_frecuencias(self) -> List[str]:
@@ -985,6 +1086,46 @@ class PostgreSQLAdapter(
                 WHERE frecuencia IS NOT NULL AND frecuencia != ''
                 ORDER BY frecuencia
                 """
+            )
+            return [row[0] for row in cur.fetchall()]
+
+    def listar_cuartiles(self) -> List[str]:
+        # Valores fijos SCImago. Evita DISTINCT sobre toda scimago_anual.
+        return ["Q1", "Q2", "Q3", "Q4"]
+
+    def listar_editoriales(self, q: Optional[str] = None, limit: int = 20) -> List[str]:
+        """
+        Lista editoriales para autocomplete. Si `q` viene, filtra por substring
+        case-insensitive. Si no, devuelve las primeras `limit` editoriales en orden alfabetico.
+        """
+        if q:
+            with self.conn.cursor() as cur:
+                # GROUP BY (no DISTINCT) permite ORDER BY con CASE no presente en SELECT
+                cur.execute(
+                    """
+                    SELECT editorial FROM scimago_records
+                    WHERE editorial IS NOT NULL AND editorial != ''
+                      AND editorial ILIKE %s
+                    GROUP BY editorial
+                    ORDER BY
+                        -- prefijo primero, despues substring
+                        CASE WHEN editorial ILIKE %s THEN 0 ELSE 1 END,
+                        editorial
+                    LIMIT %s
+                    """,
+                    (f"%{q.strip()}%", f"{q.strip()}%", limit),
+                )
+                return [row[0] for row in cur.fetchall()]
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT editorial FROM scimago_records
+                WHERE editorial IS NOT NULL AND editorial != ''
+                ORDER BY editorial
+                LIMIT %s
+                """,
+                (limit,),
             )
             return [row[0] for row in cur.fetchall()]
 
@@ -1019,7 +1160,10 @@ class PostgreSQLAdapter(
             )
 
         if filtros.frecuencia:
-            condiciones.append("TRIM(l.frecuencia) ILIKE TRIM(%(frecuencia)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_latindex_frecuencia_lower
+            condiciones.append(
+                "LOWER(TRIM(l.frecuencia)) = LOWER(TRIM(%(frecuencia)s))"
+            )
             params["frecuencia"] = filtros.frecuencia
 
         if filtros.cobertura_desde is not None or filtros.cobertura_hasta is not None:
@@ -1039,12 +1183,35 @@ class PostgreSQLAdapter(
             """)
 
         if filtros.pais:
-            condiciones.append("TRIM(r.pais) ILIKE TRIM(%(pais)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_scimago_pais_lower
+            condiciones.append(
+                "LOWER(TRIM(r.pais)) = LOWER(TRIM(%(pais)s))"
+            )
             params["pais"] = filtros.pais
 
         if filtros.tipo:
-            condiciones.append("TRIM(r.tipo) ILIKE TRIM(%(tipo)s)")
+            # Match equality sobre LOWER(TRIM(...)) para usar idx_scimago_tipo_lower
+            condiciones.append(
+                "LOWER(TRIM(r.tipo)) = LOWER(TRIM(%(tipo)s))"
+            )
             params["tipo"] = filtros.tipo
+
+        if filtros.editorial:
+            # Substring match — usa trigram index si esta disponible
+            condiciones.append("r.editorial ILIKE %(editorial)s")
+            params["editorial"] = f"%{filtros.editorial.strip()}%"
+
+        if filtros.cuartiles:
+            # Cuartil de la metrica mas reciente. ORDER BY anio DESC LIMIT 1
+            # con idx_scimago_anual_source_anio_desc = 1 lookup por fila
+            condiciones.append(
+                """
+                (SELECT sa3.cuartil FROM scimago_anual sa3
+                 WHERE sa3.source_id = r.source_id
+                 ORDER BY sa3.anio DESC LIMIT 1) IN %(cuartiles)s
+                """
+            )
+            params["cuartiles"] = tuple(filtros.cuartiles)
 
         apc_exists_sql = """
             EXISTS (
@@ -1066,116 +1233,141 @@ class PostgreSQLAdapter(
             condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd <= %(apc_max)s"))
             params["apc_max"] = filtros.apc_max
 
+        # Filtros jerarquicos QS / ASJC. Se combinan con AND si se reciben varios
+        # (el frontend normalmente envia solo el nivel mas fino seleccionado).
+        if filtros.qs_broad_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
+                    WHERE sb.broad_id IN %(qs_broad_ids)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["qs_broad_ids"] = tuple(filtros.qs_broad_ids)
+
+        if filtros.qs_subject_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    WHERE aqs.qs_subject_id IN %(qs_subject_ids)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["qs_subject_ids"] = tuple(filtros.qs_subject_ids)
+
+        if filtros.asjc_codes:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra ON ra.source_id = se.source_id
+                    WHERE ra.asjc_code IN %(asjc_codes)s
+                      AND (
+                          se.issn  = r.issn_print OR se.eissn = r.eissn
+                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                      )
+                )
+            """)
+            params["asjc_codes"] = tuple(filtros.asjc_codes)
+
         where_extra = " AND ".join(condiciones) if condiciones else ""
 
-        # Uso jsonb_* en LATERAL porque el query con `areas` agrupa por estas
-        # columnas y PostgreSQL no tiene operador de igualdad para `json` puro
-        lateral_metrica = """
-            LEFT JOIN LATERAL (
-                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
-                FROM scimago_anual sa2
-                WHERE sa2.source_id = r.source_id
-                ORDER BY sa2.anio DESC
-                LIMIT 1
-            ) ultima ON TRUE
-        """
-        lateral_cobertura = """
-            LEFT JOIN LATERAL (
-                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
-                FROM scopus_coverage sc
-                JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                WHERE se.issn = r.issn_print OR se.eissn = r.eissn
-            ) cobertura ON TRUE
-        """
-        lateral_apc_oa = """
-            LEFT JOIN LATERAL (
-                SELECT o.apc_usd
-                FROM openalex_records o
-                JOIN revista_issn_index i ON o.id = i.openalex_record_id
-                WHERE i.issn IN (
-                    r.issn_print,
-                    SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
-                    r.eissn,
-                    SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
-                ) AND o.apc_usd IS NOT NULL
-                LIMIT 1
-            ) apc_oa ON TRUE
-        """
-        lateral_apc_doaj = """
-            LEFT JOIN LATERAL (
-                SELECT d.apc_max::text AS valor
-                FROM doaj_records d
-                WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
-                   OR d.pissn = r.eissn   OR d.eissn = r.issn_print
-                LIMIT 1
-            ) apc_doaj ON TRUE
-        """
+        # Estrategia anti-N+1 + paginacion temprana:
+        #   1) CTE `pagina`: filtra + ordena + LIMIT/OFFSET sin tocar LATERAL.
+        #   2) Outer: enriquece esas <=N filas con LATERAL (metricas, cobertura, APC).
+        # Asi LATERAL se ejecuta solo N veces (no sobre el resultset completo).
 
-        select_cols = """
-            r.titulo,
-            r.issn_print,
-            r.eissn,
-            r.tipo,
-            r.areas_tematicas,
-            r.open_access,
-            (r.open_access = TRUE
-              OR l.acceso_abierto = TRUE
-              OR EXISTS (SELECT 1 FROM doaj_records d2
-                         WHERE d2.pissn = r.issn_print OR d2.eissn = r.eissn
-                            OR d2.pissn = r.eissn   OR d2.eissn = r.issn_print)
-            ) AS open_access_efectivo,
-            r.pais,
-            r.editorial,
-            cobertura.data AS cobertura_periodos,
-            ultima.data AS ultima_metrica,
-            apc_oa.apc_usd AS apc_openalex,
-            apc_doaj.valor AS apc_doaj,
-            COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display
-        """
-
-        base_from = f"""
+        where_clause = f"WHERE {where_extra}" if where_extra else ""
+        cte = f"""
+            SELECT
+                r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
+                r.areas_tematicas, r.open_access, l.acceso_abierto,
+                r.pais, r.editorial,
+                COUNT(*) OVER() AS total_filas
             FROM scimago_records r
             LEFT JOIN latindex_records l ON (
                 l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
             )
-            {lateral_metrica}
-            {lateral_cobertura}
-            {lateral_apc_oa}
-            {lateral_apc_doaj}
+            {where_clause}
+            ORDER BY r.titulo
+            LIMIT %(limit)s OFFSET %(offset)s
         """
 
-        if filtros.areas:
-            params["areas"] = tuple(filtros.areas)
-            where_clause = "WHERE sa.id IN %(areas)s"
-            if where_extra:
-                where_clause += f" AND {where_extra}"
-            query = f"""
-                SELECT
-                    {select_cols},
-                    COUNT(DISTINCT sa.id) AS coincidencias,
-                    COUNT(*) OVER() AS total_filas
-                {base_from}
-                JOIN scimago_revista_area sra ON r.source_id = sra.source_id
-                JOIN scimago_areas sa ON sra.area_id = sa.id
-                {where_clause}
-                GROUP BY r.source_id, r.titulo, r.issn_print, r.eissn,
-                    r.tipo, r.areas_tematicas, r.open_access, l.acceso_abierto,
-                    r.pais, r.editorial, cobertura.data, ultima.data,
-                    apc_oa.apc_usd, apc_doaj.valor
-                ORDER BY coincidencias DESC, r.titulo
-                LIMIT %(limit)s OFFSET %(offset)s
-            """
-        else:
-            where_clause = f"WHERE {where_extra}" if where_extra else ""
-            query = f"""
-                SELECT
-                    {select_cols},
-                    COUNT(*) OVER() AS total_filas
-                {base_from}
-                {where_clause}
-                ORDER BY r.titulo
-                LIMIT %(limit)s OFFSET %(offset)s
-            """
+        query = f"""
+            WITH pagina AS (
+                {cte}
+            )
+            SELECT
+                p.titulo,
+                p.issn_print,
+                p.eissn,
+                p.tipo,
+                p.areas_tematicas,
+                p.open_access,
+                (p.open_access = TRUE
+                  OR p.acceso_abierto = TRUE
+                  OR EXISTS (SELECT 1 FROM doaj_records d2
+                             WHERE d2.pissn = p.issn_print OR d2.eissn = p.eissn
+                                OR d2.pissn = p.eissn   OR d2.eissn = p.issn_print)
+                ) AS open_access_efectivo,
+                p.pais,
+                p.editorial,
+                cobertura.data AS cobertura_periodos,
+                ultima.data AS ultima_metrica,
+                apc_oa.apc_usd AS apc_openalex,
+                apc_oa.apc_moneda AS apc_moneda,
+                apc_oa.apc_precio AS apc_precio_original,
+                apc_doaj.valor AS apc_doaj,
+                COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display,
+                p.total_filas
+            FROM pagina p
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
+                FROM scimago_anual sa2
+                WHERE sa2.source_id = p.source_id
+                ORDER BY sa2.anio DESC
+                LIMIT 1
+            ) ultima ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
+                FROM scopus_coverage sc
+                JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                WHERE se.issn = p.issn_print OR se.eissn = p.eissn
+            ) cobertura ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT o.apc_usd, o.apc_moneda, o.apc_precio
+                FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (
+                    p.issn_print,
+                    SUBSTR(REPLACE(p.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.issn_print,'-',''),5,4),
+                    p.eissn,
+                    SUBSTR(REPLACE(p.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.eissn,'-',''),5,4)
+                ) AND o.apc_usd IS NOT NULL
+                LIMIT 1
+            ) apc_oa ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT d.apc_max::text AS valor
+                FROM doaj_records d
+                WHERE d.pissn = p.issn_print OR d.eissn = p.eissn
+                   OR d.pissn = p.eissn   OR d.eissn = p.issn_print
+                LIMIT 1
+            ) apc_doaj ON TRUE
+            ORDER BY p.titulo
+        """
 
         params["limit"] = filtros.limit
         params["offset"] = filtros.offset

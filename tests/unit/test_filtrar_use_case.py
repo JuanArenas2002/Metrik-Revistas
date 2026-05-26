@@ -8,7 +8,11 @@ Run:
 import unittest
 from unittest.mock import MagicMock
 
-from domain.use_cases import FiltrarRevistasUseCase, ProyectarCuartilesUseCase
+from domain.use_cases import (
+    FiltrarRevistasUseCase,
+    ListarQsBroadAreasUseCase,
+    ProyectarCuartilesUseCase,
+)
 from domain.value_objects import FiltrosRevista, IssnNormalizado
 
 
@@ -68,11 +72,81 @@ class TestFiltrarRevistasUseCase(unittest.TestCase):
         self.assertEqual(resultado["count"], 0)
         self.assertEqual(resultado["revistas"], [])
 
+    def test_qs_broad_ids_se_pasa_al_puerto(self):
+        query = MagicMock()
+        query.filtrar.return_value = (3, [{"titulo": "X"}])
+        uc = FiltrarRevistasUseCase(FakeUoWFactory(FakeUnitOfWork(query)))
+
+        filtros = FiltrosRevista(qs_broad_ids=[1, 3], limit=10)
+        uc.execute(filtros)
+
+        recibido = query.filtrar.call_args.args[0]
+        self.assertEqual(recibido.qs_broad_ids, [1, 3])
+        self.assertIsNone(recibido.qs_subject_ids)
+        self.assertIsNone(recibido.asjc_codes)
+
+    def test_qs_broad_combinado_con_cuartil_y_open_access(self):
+        query = MagicMock()
+        query.filtrar.return_value = (1, [{"titulo": "Combinada"}])
+        uc = FiltrarRevistasUseCase(FakeUoWFactory(FakeUnitOfWork(query)))
+
+        filtros = FiltrosRevista(
+            qs_broad_ids=[4],
+            cuartiles=["Q1"],
+            open_access=True,
+        )
+        uc.execute(filtros)
+
+        recibido = query.filtrar.call_args.args[0]
+        self.assertEqual(recibido.qs_broad_ids, [4])
+        self.assertEqual(recibido.cuartiles, ["Q1"])
+        self.assertTrue(recibido.open_access)
+
+    def test_qs_broad_ids_none_por_defecto(self):
+        # Garantiza retrocompatibilidad: filtros sin qs_broad_ids no rompen nada.
+        filtros = FiltrosRevista()
+        self.assertIsNone(filtros.qs_broad_ids)
+        self.assertIsNone(filtros.qs_subject_ids)
+        self.assertIsNone(filtros.asjc_codes)
+
+    def test_cascada_jerarquica_qs_subject_y_asjc_se_pasan_al_puerto(self):
+        query = MagicMock()
+        query.filtrar.return_value = (1, [{"titulo": "X"}])
+        uc = FiltrarRevistasUseCase(FakeUoWFactory(FakeUnitOfWork(query)))
+
+        filtros = FiltrosRevista(
+            qs_broad_ids=[1],
+            qs_subject_ids=[5, 12],
+            asjc_codes=["1204", "2216"],
+        )
+        uc.execute(filtros)
+
+        recibido = query.filtrar.call_args.args[0]
+        self.assertEqual(recibido.qs_broad_ids, [1])
+        self.assertEqual(recibido.qs_subject_ids, [5, 12])
+        self.assertEqual(recibido.asjc_codes, ["1204", "2216"])
+
 
 class FiltrarRevistasFactory:
     @staticmethod
     def default() -> FiltrosRevista:
         return FiltrosRevista()
+
+
+class TestListarQsBroadAreasUseCase(unittest.TestCase):
+    def test_devuelve_lista_envuelta_en_diccionario(self):
+        query = MagicMock()
+        query.listar_qs_broad_areas.return_value = [
+            {"id": 1, "nombre": "Arts and Humanities"},
+            {"id": 2, "nombre": "Engineering and Technology"},
+        ]
+        uc = ListarQsBroadAreasUseCase(FakeUoWFactory(FakeUnitOfWork(query)))
+
+        resultado = uc.execute()
+
+        self.assertEqual(len(resultado["qs_broad_areas"]), 2)
+        self.assertEqual(resultado["qs_broad_areas"][0]["id"], 1)
+        query.listar_qs_broad_areas.assert_called_once_with()
 
 
 class TestProyectarCuartilesUseCase(unittest.TestCase):
