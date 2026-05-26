@@ -36,7 +36,6 @@ class ExportarRevistasExcelUseCase:
 
     def execute(self, filtros: FiltrosRevista) -> io.BytesIO:
         exportar_filtros = FiltrosRevista(
-            areas=filtros.areas,
             open_access=filtros.open_access,
             frecuencia=filtros.frecuencia,
             tipo=filtros.tipo,
@@ -67,6 +66,8 @@ class ExportarRevistasExcelUseCase:
                 "SJR": metrica.get("sjr"),
                 "Año Métrica": metrica.get("anio"),
                 "APC (USD)": r.get("apc_display"),
+                "Moneda Original": r.get("apc_moneda"),
+                "Precio Original": r.get("apc_precio_original"),
             }
             if r.get("coincidencias") is not None:
                 fila["Coincidencias de Áreas"] = r.get("coincidencias")

@@ -122,7 +122,6 @@ def filtrar_revistas(
 
 @router.get("/revistas/filtrar/excel", summary="Exportar revistas filtradas a Excel")
 def exportar_revistas_excel(
-    areas: Optional[str] = Query(None, description="IDs de areas separados por punto y coma: 14;4;21"),
     open_access: Optional[bool] = Query(None),
     frecuencia: Optional[str] = Query(None),
     tipo: Optional[str] = Query(None, description="Tipo de publicación: journal, book series, conference and proceedings, trade journal"),
@@ -137,20 +136,7 @@ def exportar_revistas_excel(
     Aplica los mismos filtros que /revistas/filtrar y devuelve un archivo Excel (.xlsx)
     con hasta 5000 resultados para descargar.
     """
-    areas_lista = None
-    if areas:
-        try:
-            areas_lista = [int(a.strip()) for a in areas.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Parametro 'areas' invalido: usar IDs enteros separados por ';' (ej: 14;4;21)",
-            )
-        if not areas_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'areas' vacio")
-
     filtros = FiltrosRevista(
-        areas=areas_lista,
         open_access=open_access,
         frecuencia=frecuencia,
         tipo=tipo,

@@ -76,7 +76,8 @@ class PostgreSQLAdapter(
             country_name = self._get_country_name(journal.get("country_code"))
             openalex_id = journal.get("id", "").replace("https://openalex.org/", "")
 
-            apc_list = journal.get("apc_list") or {}
+            apc_prices = journal.get("apc_prices") or []
+            apc_first = apc_prices[0] if apc_prices else {}
             apc_usd_raw = journal.get("apc_usd") or {}
             apc_usd = apc_usd_raw if isinstance(apc_usd_raw, dict) else {}
             apc_usd_value = apc_usd_raw if isinstance(apc_usd_raw, int) else apc_usd.get("value")
@@ -134,8 +135,8 @@ class PostgreSQLAdapter(
                     json.dumps(journal.get("counts_by_year")),
                     json.dumps(journal.get("sustainable_development_goals")),
                     apc_usd_value,
-                    apc_list.get("currency"),
-                    apc_list.get("value"),
+                    apc_first.get("currency"),
+                    apc_first.get("price"),
                     json.dumps(journal),
                 ),
             )
@@ -836,16 +837,20 @@ class PostgreSQLAdapter(
                 resultado["anio_consultado"] = anio
                 resultado["anio_encontrado"] = metrica["anio"] if metrica else None
 
-            apc_usd, apc_fuente = self._resolver_apc(issn, cur)
+            apc_usd, apc_fuente, apc_moneda, apc_precio = self._resolver_apc(issn, cur)
             resultado["apc_usd"] = apc_usd
+            resultado["apc_moneda"] = apc_moneda
+            resultado["apc_precio_original"] = float(apc_precio) if apc_precio is not None else None
             resultado["fuentes"] = self._fuentes_metadata(apc_fuente)
 
             return resultado
 
-    def _resolver_apc(self, issn: IssnNormalizado, cur) -> Tuple[Optional[int], Optional[str]]:
+    def _resolver_apc(
+        self, issn: IssnNormalizado, cur
+    ) -> Tuple[Optional[int], Optional[str], Optional[str], Optional[float]]:
         cur.execute(
             """
-            SELECT o.apc_usd FROM openalex_records o
+            SELECT o.apc_usd, o.apc_moneda, o.apc_precio FROM openalex_records o
             JOIN revista_issn_index i ON o.id = i.openalex_record_id
             WHERE i.issn IN (%s, %s) AND o.apc_usd IS NOT NULL
             LIMIT 1
@@ -854,7 +859,7 @@ class PostgreSQLAdapter(
         )
         row = cur.fetchone()
         if row and row.get("apc_usd"):
-            return row["apc_usd"], "OpenAlex"
+            return row["apc_usd"], "OpenAlex", row.get("apc_moneda"), row.get("apc_precio")
 
         cur.execute(
             """
@@ -868,8 +873,8 @@ class PostgreSQLAdapter(
         if doaj_row and doaj_row.get("apc_max"):
             from domain.services import ApcResolver
             apc = ApcResolver.resolver(None, doaj_row["apc_max"])
-            return apc.valor_usd, apc.fuente
-        return None, None
+            return apc.valor_usd, apc.fuente, None, None
+        return None, None, None, None
 
     @staticmethod
     def _fuentes_metadata(apc_fuente: Optional[str]) -> dict:
@@ -1323,6 +1328,8 @@ class PostgreSQLAdapter(
                 cobertura.data AS cobertura_periodos,
                 ultima.data AS ultima_metrica,
                 apc_oa.apc_usd AS apc_openalex,
+                apc_oa.apc_moneda AS apc_moneda,
+                apc_oa.apc_precio AS apc_precio_original,
                 apc_doaj.valor AS apc_doaj,
                 COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display,
                 p.total_filas
@@ -1341,7 +1348,7 @@ class PostgreSQLAdapter(
                 WHERE se.issn = p.issn_print OR se.eissn = p.eissn
             ) cobertura ON TRUE
             LEFT JOIN LATERAL (
-                SELECT o.apc_usd
+                SELECT o.apc_usd, o.apc_moneda, o.apc_precio
                 FROM openalex_records o
                 JOIN revista_issn_index i ON o.id = i.openalex_record_id
                 WHERE i.issn IN (
