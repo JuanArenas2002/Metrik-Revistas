@@ -1,7 +1,7 @@
 """Use cases de ETL. Cada record es atomico (UoW por iteracion)."""
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from domain.entities import LogExtraccion
@@ -15,12 +15,14 @@ class ResultadoEtl:
     guardadas: int = 0
     errores: int = 0
     no_encontradas: int = 0
+    issns_no_encontrados: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
             "guardadas": self.guardadas,
             "errores": self.errores,
             "no_encontradas": self.no_encontradas,
+            "issns_no_encontrados": self.issns_no_encontrados,
         }
 
 
@@ -203,12 +205,37 @@ class EtlScimagoUseCase(_BaseEtl):
         )
         return total_resultado
 
+    def execute_single_year(self, anio: int) -> ResultadoEtl:
+        """Procesa solo el CSV del año indicado (para carga manual de archivos)."""
+        rows = self._source.fetch_journals(anio)
+        if not rows:
+            logger.info(f"No se encontraron revistas en el CSV de SCImago {anio}")
+            return ResultadoEtl()
+
+        resultado = ResultadoEtl()
+        total = len(rows)
+        logger.info(f"Procesando {total} filas del CSV {anio}")
+        for i, row in enumerate(rows):
+            try:
+                if self._procesar(i, row, total, anio):
+                    resultado.guardadas += 1
+            except Exception:
+                resultado.errores += 1
+                logger.error(f"Error en fila {i} ({anio}): {sys.exc_info()[1]}")
+
+        logger.info(f"SCImago {anio} listo - guardadas: {resultado.guardadas}, errores: {resultado.errores}")
+        self._registrar(
+            "SCIMAGO", f"CSV_{anio}", resultado,
+            f"guardadas: {resultado.guardadas}, errores: {resultado.errores}",
+        )
+        return resultado
+
     def _procesar(self, i: int, row, total: int, anio: int) -> bool:
         datos = self._source.parsear_revista(row, anio)
         if not datos.get("source_id"):
             return False
         with self._uow_factory() as uow:
-            if not uow.scimago.save(datos):
+            if not uow.scimago.save_scimago(datos):
                 raise RuntimeError(f"save scimago fallido fila {i}")
             if not uow.scimago.save_anual(datos):
                 raise RuntimeError(f"save scimago anual fallido fila {i}")
@@ -223,9 +250,12 @@ class EtlScimagoScraperUseCase(_BaseEtl):
         resultado = ResultadoEtl()
         scrapeados = self._source.scrapear_issns(issns)
 
+        issns_encontrados = set()
         for datos in scrapeados:
             metricas = datos.pop("metricas", [])
-            datos.pop("issn_buscado", None)
+            issn_buscado = datos.pop("issn_buscado", None)
+            if issn_buscado:
+                issns_encontrados.add(str(issn_buscado).replace("-", ""))
 
             if not datos.get("source_id"):
                 resultado.errores += 1
@@ -233,7 +263,7 @@ class EtlScimagoScraperUseCase(_BaseEtl):
 
             try:
                 with self._uow_factory() as uow:
-                    if not uow.scimago.save(datos):
+                    if not uow.scimago.save_scimago(datos):
                         raise RuntimeError("save scimago fallido")
                     for metrica in metricas:
                         metrica["source_id"] = datos["source_id"]
@@ -245,7 +275,9 @@ class EtlScimagoScraperUseCase(_BaseEtl):
                 resultado.errores += 1
                 logger.error(f"Error scimago scraper {datos.get('source_id')}: {sys.exc_info()[1]}")
 
-        resultado.no_encontradas = len(issns) - len(scrapeados)
+        issns_norm = [str(i).replace("-", "") for i in issns]
+        resultado.issns_no_encontrados = [i for i in issns_norm if i not in issns_encontrados]
+        resultado.no_encontradas = len(resultado.issns_no_encontrados)
         query = ",".join(issns[:10]) + ("..." if len(issns) > 10 else "")
         self._registrar(
             "SCIMAGO_SCRAPER", query, resultado,

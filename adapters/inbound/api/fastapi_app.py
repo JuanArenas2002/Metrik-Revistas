@@ -3,11 +3,14 @@ Composition root de la API.
 Solo crea la app, registra routers y maneja ciclo de vida (pool de DB).
 Toda la logica vive en domain/use_cases/ y se inyecta via dependencies.py.
 """
+import asyncio
 import logging
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from adapters.inbound.api import log_stream
 from adapters.inbound.api.routers import etl as etl_router
 from adapters.inbound.api.routers import metadatos as metadatos_router
 from adapters.inbound.api.routers import proyeccion as proyeccion_router
@@ -24,10 +27,18 @@ app = FastAPI(
     version="2.0.0",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 @app.on_event("startup")
-def _startup() -> None:
+async def _startup() -> None:
     get_pool()  # warm-up del pool
+    log_stream.install(asyncio.get_event_loop())
     logger.info("API iniciada")
 
 
