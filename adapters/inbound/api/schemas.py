@@ -8,6 +8,10 @@ class ScimagoScraperRequest(BaseModel):
     issns: List[str]
 
 
+class PublindexScrapeRequest(BaseModel):
+    categorias: List[str]
+
+
 class RevistaResumen(BaseModel):
     source_id: Optional[str] = None
     titulo: Optional[str] = None

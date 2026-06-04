@@ -14,6 +14,7 @@ from adapters.inbound.api import log_stream
 from adapters.inbound.api.routers import etl as etl_router
 from adapters.inbound.api.routers import metadatos as metadatos_router
 from adapters.inbound.api.routers import proyeccion as proyeccion_router
+from adapters.inbound.api.routers import publindex as publindex_router
 from adapters.inbound.api.routers import revistas as revistas_router
 from config.db_pool import close_pool, get_pool
 
@@ -57,3 +58,4 @@ app.include_router(revistas_router.router)
 app.include_router(metadatos_router.router)
 app.include_router(proyeccion_router.router)
 app.include_router(etl_router.router)
+app.include_router(publindex_router.router)
