@@ -1,7 +1,12 @@
 """Endpoints de ETL: cada uno dispara un use case en background."""
+import asyncio
 import logging
+import re
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+
+from adapters.inbound.api import log_stream
 
 from adapters.inbound.api.dependencies import (
     get_etl_doaj_uc,
@@ -35,11 +40,55 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/etl", tags=["ETL"])
 
 
+@router.get("/logs")
+async def stream_etl_logs():
+    """SSE — transmite en tiempo real los logs del servidor al frontend."""
+    q = await log_stream.subscribe()
+
+    async def generator():
+        try:
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=20)
+                    yield f"data: {msg}\n\n"
+                except asyncio.TimeoutError:
+                    yield "data: __ping__\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            log_stream.unsubscribe(q)
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 def _run_uc(uc, *args):
     try:
-        uc.execute(*args)
+        resultado = uc.execute(*args)
+        g = getattr(resultado, 'guardadas', None)
+        e = getattr(resultado, 'errores', None)
+        if g is not None:
+            logger.info(f"ETL_DONE guardadas={g} errores={e or 0}")
+        else:
+            logger.info("ETL_DONE")
     except Exception as err:
-        logger.error(f"ETL fallo: {err}")
+        logger.error(f"ETL_ERROR: {err}")
+
+
+def _run_uc_scimago_year(uc, anio: int):
+    try:
+        resultado = uc.execute_single_year(anio)
+        g = getattr(resultado, 'guardadas', None)
+        e = getattr(resultado, 'errores', None)
+        if g is not None:
+            logger.info(f"ETL_DONE guardadas={g} errores={e or 0}")
+        else:
+            logger.info("ETL_DONE")
+    except Exception as err:
+        logger.error(f"ETL_ERROR: ETL SCImago {anio}: {err}")
 
 
 @router.post("/openalex")
@@ -74,43 +123,57 @@ def trigger_etl_scopus(
 
 
 @router.post("/scimago-excel")
-def trigger_etl_scimago(
+async def trigger_etl_scimago(
     background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
     uc: EtlScimagoUseCase = Depends(get_etl_scimago_uc),
 ):
-    """
-    Dispara el ETL de SCImago en segundo plano.
-    Extrae cuartiles, SJR y métricas históricas para todas las revistas.
-    """
-    background_tasks.add_task(_run_uc, uc)
-    return {"mensaje": "ETL de SCImago iniciado en segundo plano"}
+    """ETL SCImago — recibe un CSV de un año y lo procesa en segundo plano."""
+    match = re.search(r'(\d{4})', file.filename or '')
+    if not match:
+        raise HTTPException(
+            status_code=400,
+            detail="No se pudo determinar el año. El archivo debe llamarse scimagojr_XXXX.csv",
+        )
+    anio = int(match.group(1))
+    csv_path = uc._source._get_csv_path(anio)
+    content = await file.read()
+    with open(csv_path, 'wb') as f:
+        f.write(content)
+    background_tasks.add_task(_run_uc_scimago_year, uc, anio)
+    return {"mensaje": f"ETL de SCImago {anio} iniciado en segundo plano"}
 
 
 @router.post("/scimago-scraper")
 def trigger_scimago_scraper(
     request: ScimagoScraperRequest,
-    background_tasks: BackgroundTasks,
     uc: EtlScimagoScraperUseCase = Depends(get_etl_scimago_scraper_uc),
 ):
     """
-    Scraping directo de scimagojr.com por ISSN(s).
+    Scraping directo de scimagojr.com por ISSN(s). Síncrono — devuelve el resultado al terminar.
     Body JSON: {"issns": ["1234-5678", "2345-6789"]}
     """
     if not request.issns:
         raise HTTPException(status_code=400, detail="Debe proporcionar al menos un ISSN")
-    background_tasks.add_task(_run_uc, uc, request.issns)
-    return {
-        "mensaje": f"Scraping SCImago iniciado para {len(request.issns)} ISSN(s)",
-        "issns": request.issns,
-    }
+    try:
+        resultado = uc.execute(request.issns)
+        logger.info("ETL_DONE")
+        return {"status": "ok", **resultado}
+    except Exception as err:
+        logger.error(f"ETL_ERROR: {err}")
+        raise HTTPException(status_code=500, detail=str(err))
 
 
 @router.post("/scopus-excel")
-def trigger_etl_scopus_excel(
+async def trigger_etl_scopus_excel(
     background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
     uc: EtlScopusExcelUseCase = Depends(get_etl_scopus_excel_uc),
 ):
-    """Dispara el ETL del Excel de Scopus Mar.2026 en segundo plano."""
+    """ETL Scopus — recibe el Excel y lo procesa en segundo plano."""
+    content = await file.read()
+    with open(uc._source.excel_path, 'wb') as f:
+        f.write(content)
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
 
@@ -126,11 +189,15 @@ def trigger_etl_latindex(
 
 
 @router.post("/latindex-excel")
-def trigger_etl_latindex_excel(
+async def trigger_etl_latindex_excel(
     background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
     uc: EtlLatindexExcelUseCase = Depends(get_etl_latindex_excel_uc),
 ):
-    """Dispara el ETL del Excel de Latindex en segundo plano."""
+    """ETL Latindex — recibe el Excel y lo procesa en segundo plano."""
+    content = await file.read()
+    with open(uc._source.excel_path, 'wb') as f:
+        f.write(content)
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Latindex Excel iniciado en segundo plano"}
 
@@ -159,8 +226,14 @@ def actualizar_issn_portal(
 
 
 @router.post("/doaj-excel")
-def etl_doaj(uc: EtlDoajUseCase = Depends(get_etl_doaj_uc)):
-    """ETL DOAJ. Extrae revistas del DOAJ y las guarda en la BD."""
+async def etl_doaj(
+    file: UploadFile = File(...),
+    uc: EtlDoajUseCase = Depends(get_etl_doaj_uc),
+):
+    """ETL DOAJ — recibe el CSV y lo procesa de forma síncrona."""
+    content = await file.read()
+    with open(uc._source.csv_path, 'wb') as f:
+        f.write(content)
     try:
         resultado = uc.execute()
         return {"status": "ok", **resultado.as_dict()}
