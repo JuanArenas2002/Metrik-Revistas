@@ -1389,6 +1389,118 @@ class PostgreSQLAdapter(
     def filtrar_revistas(self, **kwargs) -> Tuple[int, List[dict]]:
         return self.filtrar(FiltrosRevista(**kwargs))
 
+    # ============================================================
+    # Publindex — revistas científicas clasificadas por Minciencias
+    # ============================================================
+
+    def guardar_revista_publindex(self, datos: dict) -> int:
+        """
+        Upsert de una revista y sus ISSNs, instituciones e historial.
+        datos esperado: nombre, issns (list), instituciones (list[str]),
+                        email, url_web, clasificacion_actual, historial (list[dict])
+        """
+        nombre = (datos.get("nombre") or "").strip()
+        if not nombre:
+            raise ValueError("nombre de revista vacío")
+
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO publindex_revistas
+                    (nombre, email, url_web, clasificacion_actual, fecha_extraccion)
+                VALUES (%s, %s, %s, %s, NOW())
+                ON CONFLICT (nombre) DO UPDATE SET
+                    email                = EXCLUDED.email,
+                    url_web              = EXCLUDED.url_web,
+                    clasificacion_actual = EXCLUDED.clasificacion_actual,
+                    fecha_extraccion     = NOW()
+                RETURNING id
+            """, (
+                nombre,
+                datos.get("email"),
+                datos.get("url_web"),
+                datos.get("clasificacion_actual"),
+            ))
+            revista_id = cur.fetchone()[0]
+
+            for issn in (datos.get("issns") or []):
+                cur.execute("""
+                    INSERT INTO publindex_issns (revista_id, issn)
+                    VALUES (%s, %s)
+                    ON CONFLICT (revista_id, issn) DO NOTHING
+                """, (revista_id, issn))
+
+            for inst_nombre in (datos.get("instituciones") or []):
+                inst_nombre = inst_nombre.strip()
+                if inst_nombre:
+                    cur.execute("""
+                        INSERT INTO publindex_instituciones (revista_id, nombre)
+                        VALUES (%s, %s)
+                        ON CONFLICT (revista_id, nombre) DO NOTHING
+                    """, (revista_id, inst_nombre))
+
+            historial = datos.get("historial") or []
+            if historial:
+                # Borrar historial anterior y reinsertar completo
+                cur.execute(
+                    "DELETE FROM publindex_historial WHERE revista_id = %s",
+                    (revista_id,),
+                )
+                for h in historial:
+                    ibn      = (h.get("ibn") or "").strip() or None
+                    clas     = (h.get("clasificacion") or "").strip() or None
+                    issn_h   = (h.get("issn") or "").strip() or None
+                    vigencia = (h.get("vigencia") or "").strip() or None
+                    if ibn or clas:
+                        cur.execute("""
+                            INSERT INTO publindex_historial
+                                (revista_id, ibn, clasificacion, issn, vigencia)
+                            VALUES (%s, %s, %s, %s, %s)
+                        """, (revista_id, ibn, clas, issn_h, vigencia))
+                logger.info(f"[PUBLINDEX] Historial guardado: {len(historial)} filas para revista_id={revista_id}")
+
+        return revista_id
+
+    def obtener_revistas_publindex(self, clasificacion: Optional[str] = None) -> list[dict]:
+        where = "WHERE r.clasificacion_actual = %s" if clasificacion else ""
+        params = (clasificacion,) if clasificacion else ()
+        sql = f"""
+            SELECT
+                r.id,
+                r.nombre,
+                r.email,
+                r.url_web,
+                r.clasificacion_actual,
+                r.fecha_extraccion,
+                COALESCE(
+                    array_agg(DISTINCT pi.issn) FILTER (WHERE pi.issn IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS issns,
+                COALESCE(
+                    array_agg(DISTINCT inst.nombre) FILTER (WHERE inst.nombre IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS instituciones
+            FROM publindex_revistas r
+            LEFT JOIN publindex_issns pi   ON pi.revista_id   = r.id
+            LEFT JOIN publindex_instituciones inst ON inst.revista_id = r.id
+            {where}
+            GROUP BY r.id
+            ORDER BY r.nombre
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql, params)
+            return [dict(row) for row in cur.fetchall()]
+
+    def obtener_historial_revista_publindex(self, revista_id: int) -> list[dict]:
+        sql = """
+            SELECT ibn, clasificacion, issn, vigencia
+            FROM publindex_historial
+            WHERE revista_id = %s
+            ORDER BY vigencia DESC NULLS LAST
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql, (revista_id,))
+            return [dict(row) for row in cur.fetchall()]
+
 
 # ============================================================
 # Fachada de compatibilidad: la clase antigua sigue accesible

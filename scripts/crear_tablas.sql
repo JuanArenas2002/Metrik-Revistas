@@ -318,5 +318,47 @@ CREATE TABLE IF NOT EXISTS revistas_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_revistas_logs_issn ON revistas_logs(issn);
+
+-- ============================================================
+-- TABLAS: Publindex – revistas científicas clasificadas
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS publindex_revistas (
+    id                   SERIAL      PRIMARY KEY,
+    nombre               TEXT        NOT NULL,
+    email                TEXT,
+    url_web              TEXT,
+    clasificacion_actual VARCHAR(5),
+    fecha_extraccion     TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT uq_publindex_revista_nombre UNIQUE (nombre)
+);
+
+CREATE TABLE IF NOT EXISTS publindex_issns (
+    id         SERIAL PRIMARY KEY,
+    revista_id INT    NOT NULL REFERENCES publindex_revistas(id) ON DELETE CASCADE,
+    issn       TEXT   NOT NULL,
+    CONSTRAINT uq_publindex_issn UNIQUE (revista_id, issn)
+);
+
+CREATE TABLE IF NOT EXISTS publindex_instituciones (
+    id         SERIAL PRIMARY KEY,
+    revista_id INT    NOT NULL REFERENCES publindex_revistas(id) ON DELETE CASCADE,
+    nombre     TEXT   NOT NULL,
+    CONSTRAINT uq_publindex_institucion UNIQUE (revista_id, nombre)
+);
+
+CREATE TABLE IF NOT EXISTS publindex_historial (
+    id            SERIAL      PRIMARY KEY,
+    revista_id    INT         NOT NULL REFERENCES publindex_revistas(id) ON DELETE CASCADE,
+    ibn           TEXT,
+    clasificacion VARCHAR(10),
+    issn          TEXT,
+    vigencia      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_publindex_clasificacion ON publindex_revistas(clasificacion_actual);
+CREATE INDEX IF NOT EXISTS idx_publindex_issns_revista ON publindex_issns(revista_id);
+CREATE INDEX IF NOT EXISTS idx_publindex_inst_revista  ON publindex_instituciones(revista_id);
+CREATE INDEX IF NOT EXISTS idx_publindex_hist_revista  ON publindex_historial(revista_id);
 CREATE INDEX IF NOT EXISTS idx_revistas_logs_eissn ON revistas_logs(eissn);
 CREATE INDEX IF NOT EXISTS idx_revistas_logs_fuente ON revistas_logs(fuente);
