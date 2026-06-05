@@ -49,6 +49,10 @@ class RevistaQueryRepository(ABC):
         ...
 
     @abstractmethod
+    def contar_por_frecuencia(self, filtros: FiltrosRevista) -> List[dict]:
+        """Cuenta revistas por frecuencia ignorando el filtro de frecuencia."""
+
+    @abstractmethod
     def listar_cuartiles(self) -> List[str]:
         ...
 

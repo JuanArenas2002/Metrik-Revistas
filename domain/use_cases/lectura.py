@@ -1,6 +1,9 @@
 """Use cases de lectura. Cada clase orquesta puertos para resolver un caso de uso."""
+import hashlib
 import io
+import json
 import logging
+import time
 from typing import Optional
 
 import pandas as pd
@@ -153,6 +156,52 @@ class ListarFrecuenciasUseCase:
     def execute(self) -> dict:
         with self._uow_factory() as uow:
             return {"frecuencias": uow.query.listar_frecuencias()}
+
+
+class ContarPorFrecuenciaUseCase:
+    _cache: dict = {}   # compartido entre instancias (stateless use case)
+    _TTL = 60           # segundos
+
+    def __init__(self, uow_factory: UnitOfWorkFactory):
+        self._uow_factory = uow_factory
+
+    @staticmethod
+    def _cache_key(filtros: FiltrosRevista) -> str:
+        data = {
+            "qs_broad_ids": filtros.qs_broad_ids,
+            "qs_subject_ids": filtros.qs_subject_ids,
+            "asjc_codes": filtros.asjc_codes,
+            "open_access": filtros.open_access,
+            "tipo": filtros.tipo,
+            "cobertura_desde": filtros.cobertura_desde,
+            "cobertura_hasta": filtros.cobertura_hasta,
+            "apc_min": filtros.apc_min,
+            "apc_max": filtros.apc_max,
+            "pais": filtros.pais,
+            "cuartiles": filtros.cuartiles,
+            "editorial": filtros.editorial,
+        }
+        raw = json.dumps(data, sort_keys=True, default=str)
+        return hashlib.md5(raw.encode()).hexdigest()
+
+    def execute(self, filtros: FiltrosRevista) -> dict:
+        key = self._cache_key(filtros)
+        cached = self._cache.get(key)
+        if cached and time.monotonic() - cached["ts"] < self._TTL:
+            return cached["data"]
+
+        with self._uow_factory() as uow:
+            result = {"conteos": uow.query.contar_por_frecuencia(filtros)}
+
+        self._cache[key] = {"data": result, "ts": time.monotonic()}
+
+        # evitar crecimiento ilimitado: descarta las 100 entradas más viejas
+        if len(self._cache) > 500:
+            oldest = sorted(self._cache.items(), key=lambda x: x[1]["ts"])
+            for k, _ in oldest[:100]:
+                del self._cache[k]
+
+        return result
 
 
 class ListarCuartilesUseCase:

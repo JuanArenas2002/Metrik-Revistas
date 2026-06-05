@@ -348,6 +348,20 @@ class PostgreSQLAdapter(
     # ============================================================
     # ScimagoRepository
     # ============================================================
+    # Variantes conocidas de tipo que deben normalizarse al valor canónico
+    _TIPO_VARIANTES: dict = {
+        'journals': 'journal',
+        'book-series': 'book series',
+        'conference': 'conference and proceedings',
+    }
+
+    @staticmethod
+    def _normalizar_tipo(raw: Optional[str]) -> Optional[str]:
+        if not raw:
+            return raw
+        normalizado = raw.strip().lower()
+        return PostgreSQLQueryAdapter._TIPO_VARIANTES.get(normalizado, normalizado)
+
     def save_scimago(self, journal: dict) -> dict:
         with self.conn.cursor() as cur:
             cur.execute(
@@ -376,7 +390,7 @@ class PostgreSQLAdapter(
                 (
                     journal.get("source_id"),
                     journal.get("titulo"),
-                    journal.get("tipo"),
+                    self._normalizar_tipo(journal.get("tipo")),
                     journal.get("issn_print"),
                     journal.get("eissn"),
                     journal.get("editorial"),
@@ -963,9 +977,9 @@ class PostgreSQLAdapter(
         with self.conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT DISTINCT pais FROM scimago_records
-                WHERE pais IS NOT NULL AND pais != ''
-                ORDER BY pais
+                SELECT DISTINCT TRIM(pais) FROM scimago_records
+                WHERE pais IS NOT NULL AND TRIM(pais) != ''
+                ORDER BY 1
                 """
             )
             return [row[0] for row in cur.fetchall()]
@@ -973,9 +987,16 @@ class PostgreSQLAdapter(
     def listar_tipos(self) -> List[str]:
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT DISTINCT tipo FROM scimago_records WHERE tipo IS NOT NULL ORDER BY tipo"
+                "SELECT DISTINCT LOWER(TRIM(tipo)) FROM scimago_records WHERE tipo IS NOT NULL AND TRIM(tipo) != '' ORDER BY 1"
             )
-            return [row[0] for row in cur.fetchall()]
+            seen: set = set()
+            result: List[str] = []
+            for (tipo,) in cur.fetchall():
+                canonical = self._TIPO_VARIANTES.get(tipo, tipo)
+                if canonical not in seen:
+                    seen.add(canonical)
+                    result.append(canonical)
+        return sorted(result)
 
     def listar_qs_broad_areas(self) -> List[dict]:
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -1089,6 +1110,162 @@ class PostgreSQLAdapter(
             )
             return [row[0] for row in cur.fetchall()]
 
+    def contar_por_frecuencia(self, filtros: FiltrosRevista) -> List[dict]:
+        """Cuenta revistas por frecuencia ignorando el filtro de frecuencia."""
+        condiciones: List[str] = ["l.frecuencia IS NOT NULL AND TRIM(l.frecuencia) != ''"]
+        params: dict = {}
+
+        if filtros.open_access is True:
+            condiciones.append(
+                """(
+                    r.open_access = TRUE
+                    OR l.acceso_abierto = TRUE
+                    OR EXISTS (
+                        SELECT 1 FROM doaj_records d
+                        WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
+                           OR d.pissn = r.eissn   OR d.eissn = r.issn_print
+                    )
+                )"""
+            )
+        elif filtros.open_access is False:
+            condiciones.append(
+                """(
+                    COALESCE(r.open_access, FALSE) = FALSE
+                    AND COALESCE(l.acceso_abierto, FALSE) = FALSE
+                    AND NOT EXISTS (
+                        SELECT 1 FROM doaj_records d
+                        WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
+                           OR d.pissn = r.eissn   OR d.eissn = r.issn_print
+                    )
+                )"""
+            )
+
+        if filtros.cobertura_desde is not None or filtros.cobertura_hasta is not None:
+            cob_conds = ["(REPLACE(se.issn,'-','') = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-',''))"]
+            if filtros.cobertura_hasta is not None:
+                cob_conds.append("sc.anio_inicio <= %(cob_hasta)s")
+                params["cob_hasta"] = filtros.cobertura_hasta
+            if filtros.cobertura_desde is not None:
+                cob_conds.append("(sc.anio_fin >= %(cob_desde)s OR sc.anio_fin IS NULL)")
+                params["cob_desde"] = filtros.cobertura_desde
+            condiciones.append(f"""
+                EXISTS (
+                    SELECT 1 FROM scopus_coverage sc
+                    JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                    WHERE {' AND '.join(cob_conds)}
+                )
+            """)
+
+        if filtros.pais:
+            condiciones.append("LOWER(TRIM(r.pais)) = LOWER(TRIM(%(pais)s))")
+            params["pais"] = filtros.pais
+
+        if filtros.tipo:
+            condiciones.append("LOWER(TRIM(r.tipo)) = LOWER(TRIM(%(tipo)s))")
+            params["tipo"] = filtros.tipo
+
+        if filtros.editorial:
+            condiciones.append("r.editorial ILIKE %(editorial)s")
+            params["editorial"] = f"%{filtros.editorial.strip()}%"
+
+        if filtros.cuartiles:
+            condiciones.append(
+                """
+                (SELECT sa3.cuartil FROM scimago_anual sa3
+                 WHERE sa3.source_id = r.source_id
+                 ORDER BY sa3.anio DESC LIMIT 1) IN %(cuartiles)s
+                """
+            )
+            params["cuartiles"] = tuple(filtros.cuartiles)
+
+        apc_exists_sql = """
+            EXISTS (
+                SELECT 1 FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (
+                    r.issn_print,
+                    SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
+                    r.eissn,
+                    SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
+                ) AND o.apc_usd IS NOT NULL
+                {extra}
+            )
+        """
+        if filtros.apc_min is not None:
+            condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd >= %(apc_min)s"))
+            params["apc_min"] = filtros.apc_min
+        if filtros.apc_max is not None:
+            condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd <= %(apc_max)s"))
+            params["apc_max"] = filtros.apc_max
+
+        if filtros.qs_broad_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
+                    WHERE sb.broad_id IN %(qs_broad_ids)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["qs_broad_ids"] = tuple(filtros.qs_broad_ids)
+
+        if filtros.qs_subject_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    WHERE aqs.qs_subject_id IN %(qs_subject_ids)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["qs_subject_ids"] = tuple(filtros.qs_subject_ids)
+
+        if filtros.asjc_codes:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra ON ra.source_id = se.source_id
+                    WHERE ra.asjc_code IN %(asjc_codes)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["asjc_codes"] = tuple(filtros.asjc_codes)
+
+        where_clause = "WHERE " + " AND ".join(condiciones)
+
+        query = f"""
+            SELECT
+                TRIM(l.frecuencia) AS frecuencia,
+                COUNT(DISTINCT r.source_id) AS cantidad
+            FROM scimago_records r
+            LEFT JOIN latindex_records l ON (
+                REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
+                OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
+            )
+            {where_clause}
+            GROUP BY TRIM(l.frecuencia)
+            ORDER BY TRIM(l.frecuencia)
+        """
+
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(query, params)
+            return [dict(r) for r in cur.fetchall()]
+
     def listar_cuartiles(self) -> List[str]:
         # Valores fijos SCImago. Evita DISTINCT sobre toda scimago_anual.
         return ["Q1", "Q2", "Q3", "Q4"]
@@ -1167,7 +1344,7 @@ class PostgreSQLAdapter(
             params["frecuencia"] = filtros.frecuencia
 
         if filtros.cobertura_desde is not None or filtros.cobertura_hasta is not None:
-            cob_conds = ["(se.issn = r.issn_print OR se.eissn = r.eissn)"]
+            cob_conds = ["(REPLACE(se.issn,'-','') = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-',''))"]
             if filtros.cobertura_hasta is not None:
                 cob_conds.append("sc.anio_inicio <= %(cob_hasta)s")
                 params["cob_hasta"] = filtros.cobertura_hasta
@@ -1245,8 +1422,8 @@ class PostgreSQLAdapter(
                     JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
                     WHERE sb.broad_id IN %(qs_broad_ids)s
                       AND (
-                          se.issn  = r.issn_print OR se.eissn = r.eissn
-                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
                       )
                 )
             """)
@@ -1261,8 +1438,8 @@ class PostgreSQLAdapter(
                     JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
                     WHERE aqs.qs_subject_id IN %(qs_subject_ids)s
                       AND (
-                          se.issn  = r.issn_print OR se.eissn = r.eissn
-                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
                       )
                 )
             """)
@@ -1276,30 +1453,50 @@ class PostgreSQLAdapter(
                     JOIN revista_asjc ra ON ra.source_id = se.source_id
                     WHERE ra.asjc_code IN %(asjc_codes)s
                       AND (
-                          se.issn  = r.issn_print OR se.eissn = r.eissn
-                       OR se.issn  = r.eissn      OR se.eissn = r.issn_print
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
                       )
                 )
             """)
             params["asjc_codes"] = tuple(filtros.asjc_codes)
 
         where_extra = " AND ".join(condiciones) if condiciones else ""
-
-        # Estrategia anti-N+1 + paginacion temprana:
-        #   1) CTE `pagina`: filtra + ordena + LIMIT/OFFSET sin tocar LATERAL.
-        #   2) Outer: enriquece esas <=N filas con LATERAL (metricas, cobertura, APC).
-        # Asi LATERAL se ejecuta solo N veces (no sobre el resultset completo).
-
         where_clause = f"WHERE {where_extra}" if where_extra else ""
+
+        # 1) Query liviana de conteo — sin LATERAL ni window function.
+        #    PostgreSQL puede usar index-only scan aqui; es mucho mas rapido
+        #    que COUNT(*) OVER() que fuerza a escanear todo antes de paginar.
+        count_query = f"""
+            SELECT COUNT(*) AS total
+            FROM scimago_records r
+            LEFT JOIN latindex_records l ON (
+                REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
+                OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
+            )
+            {where_clause}
+        """
+        with self.conn.cursor() as cnt_cur:
+            cnt_cur.execute(count_query, params)
+            total = int(cnt_cur.fetchone()[0] or 0)
+
+        if total == 0:
+            return (0, [])
+
+        # 2) Query de datos paginada.
+        #    Estrategia anti-N+1: CTE filtra + pagina primero; LATERAL solo
+        #    corre sobre las N filas resultantes, no sobre todo el dataset.
+        params["limit"] = filtros.limit
+        params["offset"] = filtros.offset
+
         cte = f"""
             SELECT
                 r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
                 r.areas_tematicas, r.open_access, l.acceso_abierto,
-                r.pais, r.editorial,
-                COUNT(*) OVER() AS total_filas
+                r.pais, r.editorial
             FROM scimago_records r
             LEFT JOIN latindex_records l ON (
-                l.issn_busqueda = r.issn_print OR l.issn = r.issn_print
+                REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
+                OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
             )
             {where_clause}
             ORDER BY r.titulo
@@ -1331,8 +1528,7 @@ class PostgreSQLAdapter(
                 apc_oa.apc_moneda AS apc_moneda,
                 apc_oa.apc_precio AS apc_precio_original,
                 apc_doaj.valor AS apc_doaj,
-                COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display,
-                p.total_filas
+                COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display
             FROM pagina p
             LEFT JOIN LATERAL (
                 SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
@@ -1345,7 +1541,7 @@ class PostgreSQLAdapter(
                 SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
                 FROM scopus_coverage sc
                 JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                WHERE se.issn = p.issn_print OR se.eissn = p.eissn
+                WHERE REPLACE(se.issn,'-','') = REPLACE(p.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(p.eissn,'-','')
             ) cobertura ON TRUE
             LEFT JOIN LATERAL (
                 SELECT o.apc_usd, o.apc_moneda, o.apc_precio
@@ -1369,21 +1565,10 @@ class PostgreSQLAdapter(
             ORDER BY p.titulo
         """
 
-        params["limit"] = filtros.limit
-        params["offset"] = filtros.offset
-
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(query, params)
             rows = cur.fetchall()
-            if not rows:
-                return (0, [])
-            total = rows[0].get("total_filas") or 0
-            resultado = []
-            for r in rows:
-                d = dict(r)
-                d.pop("total_filas", None)
-                resultado.append(d)
-            return (int(total), resultado)
+            return (total, [dict(r) for r in rows])
 
     # legacy alias para compat con call-sites externos
     def filtrar_revistas(self, **kwargs) -> Tuple[int, List[dict]]:

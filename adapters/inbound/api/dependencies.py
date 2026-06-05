@@ -17,6 +17,7 @@ from adapters.outbound.external_sources.scopus_excel_adapter import ScopusExcelA
 from domain.repositories import UnitOfWorkFactory
 from domain.use_cases import (
     BuscarRevistasPorNombreUseCase,
+    ContarPorFrecuenciaUseCase,
     EtlDoajUseCase,
     ExportarRevistasExcelUseCase,
     EtlIssnPortalActualizarUseCase,
@@ -90,6 +91,10 @@ def get_listar_asjc_uc() -> ListarAsjcCodesUseCase:
 
 def get_listar_frecuencias_uc() -> ListarFrecuenciasUseCase:
     return ListarFrecuenciasUseCase(_uow_factory)
+
+
+def get_contar_por_frecuencia_uc() -> ContarPorFrecuenciaUseCase:
+    return ContarPorFrecuenciaUseCase(_uow_factory)
 
 
 def get_listar_cuartiles_uc() -> ListarCuartilesUseCase:

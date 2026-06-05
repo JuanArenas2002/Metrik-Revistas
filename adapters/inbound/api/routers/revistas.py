@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from adapters.inbound.api.dependencies import (
     get_buscar_uc,
+    get_contar_por_frecuencia_uc,
     get_exportar_excel_uc,
     get_filtrar_uc,
     get_obtener_uc,
@@ -14,6 +15,7 @@ from adapters.inbound.api.dependencies import (
 from adapters.inbound.api.schemas import BusquedaRevistaResponse, FiltrarRevistasResponse
 from domain.use_cases import (
     BuscarRevistasPorNombreUseCase,
+    ContarPorFrecuenciaUseCase,
     ExportarRevistasExcelUseCase,
     FiltrarRevistasUseCase,
     ObtenerRevistaPorIssnUseCase,
@@ -156,6 +158,74 @@ def exportar_revistas_excel(
     except Exception as err:
         logger.error(f"Error exportando revistas a Excel: {err}")
         raise HTTPException(status_code=500, detail="Error generando Excel")
+
+
+@router.get("/revistas/conteos-por-frecuencia", summary="Conteos de revistas por frecuencia")
+def conteos_por_frecuencia(
+    qs_broad: Optional[str] = Query(None),
+    qs_subject: Optional[str] = Query(None),
+    asjc_code: Optional[str] = Query(None),
+    open_access: Optional[bool] = Query(None),
+    tipo: Optional[str] = Query(None),
+    cobertura_desde: Optional[int] = Query(None),
+    cobertura_hasta: Optional[int] = Query(None),
+    apc_min: Optional[int] = Query(None),
+    apc_max: Optional[int] = Query(None),
+    pais: Optional[str] = Query(None),
+    cuartil: Optional[str] = Query(None),
+    editorial: Optional[str] = Query(None),
+    uc: ContarPorFrecuenciaUseCase = Depends(get_contar_por_frecuencia_uc),
+):
+    """
+    Retorna la cantidad de revistas por frecuencia aplicando los mismos filtros
+    que /revistas/filtrar, excepto 'frecuencia'. Útil para mostrar conteos reactivos
+    en el dropdown de frecuencia sin el sesgo del filtro propio.
+    """
+    qs_broad_lista = None
+    if qs_broad:
+        try:
+            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' invalido")
+
+    qs_subject_lista = None
+    if qs_subject:
+        try:
+            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' invalido")
+
+    asjc_codes_lista = None
+    if asjc_code:
+        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
+
+    cuartiles_lista = None
+    if cuartil:
+        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
+        validos = {"Q1", "Q2", "Q3", "Q4"}
+        invalidos = [c for c in cuartiles_lista if c not in validos]
+        if invalidos:
+            raise HTTPException(status_code=400, detail=f"Cuartil invalido: {invalidos}")
+
+    filtros = FiltrosRevista(
+        qs_broad_ids=qs_broad_lista,
+        qs_subject_ids=qs_subject_lista,
+        asjc_codes=asjc_codes_lista,
+        open_access=open_access,
+        tipo=tipo,
+        cobertura_desde=cobertura_desde,
+        cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min,
+        apc_max=apc_max,
+        pais=pais,
+        cuartiles=cuartiles_lista,
+        editorial=editorial,
+    )
+    try:
+        return uc.execute(filtros)
+    except Exception as err:
+        logger.error(f"Error calculando conteos por frecuencia: {err}")
+        raise HTTPException(status_code=500, detail="Error calculando conteos")
 
 
 @router.get("/revistas/{issn}", summary="Obtener revista por ISSN")
