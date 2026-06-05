@@ -14,6 +14,7 @@ from domain.use_cases.etl import (
 )
 from domain.use_cases.lectura import (
     BuscarRevistasPorNombreUseCase,
+    ContarPorFrecuenciaUseCase,
     ExportarRevistasExcelUseCase,
     FiltrarRevistasUseCase,
     ListarAsjcCodesUseCase,
@@ -30,6 +31,7 @@ from domain.use_cases.lectura import (
 
 __all__ = [
     "BuscarRevistasPorNombreUseCase",
+    "ContarPorFrecuenciaUseCase",
     "ExportarRevistasExcelUseCase",
     "EtlDoajUseCase",
     "EtlIssnPortalActualizarUseCase",
