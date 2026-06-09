@@ -1,25 +1,23 @@
+import io
 import logging
 import csv
-import os
 from typing import List
 from domain.repositories.external_source_service import ExternalSourceService
 
 logger = logging.getLogger(__name__)
 
-SCRIPTS_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts'))
-
 
 class DoajAdapter(ExternalSourceService):
 
     def __init__(self):
-        self.csv_path = os.path.join(SCRIPTS_PATH, 'doaj_03_04_2026.csv')
+        self._content: bytes = None
 
     def fetch_journals(self, query: str = None, limit: int = None) -> List[dict]:
         revistas = []
         try:
-            with open(self.csv_path, encoding='utf-8-sig') as f:
-                reader = csv.DictReader(f)
-                revistas = [row for row in reader]
+            text = self._content.decode('utf-8-sig')
+            reader = csv.DictReader(io.StringIO(text))
+            revistas = [row for row in reader]
             logger.info(f"CSV leido: {len(revistas)} revistas")
         except Exception as err:
             logger.error(f"error leyendo CSV de DOAJ: {err}")
