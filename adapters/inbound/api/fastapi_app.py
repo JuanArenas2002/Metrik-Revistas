@@ -38,8 +38,9 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def _startup() -> None:
-    get_pool()  # warm-up del pool
-    log_stream.install(asyncio.get_event_loop())
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, get_pool)  # warm-up en hilo para no bloquear event loop
+    log_stream.install(loop)
     logger.info("API iniciada")
 
 

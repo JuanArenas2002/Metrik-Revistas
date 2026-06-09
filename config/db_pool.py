@@ -2,6 +2,7 @@ import os
 import logging
 import threading
 import psycopg2
+import psycopg2.extensions
 from psycopg2 import pool
 from dotenv import load_dotenv
 
@@ -23,6 +24,10 @@ def _build_pool():
         maxconn,
         dsn=dsn,
         options="-c client_encoding=UTF8",
+        keepalives=1,
+        keepalives_idle=60,
+        keepalives_interval=10,
+        keepalives_count=5,
     )
 
 
@@ -37,13 +42,27 @@ def get_pool():
 
 
 def get_connection():
-    return get_pool().getconn()
+    p = get_pool()
+    conn = p.getconn()
+    if conn.status != psycopg2.extensions.STATUS_READY:
+        try:
+            conn.rollback()
+        except psycopg2.OperationalError:
+            logger.warning("conexion rota en pool, reemplazando")
+            try:
+                p.putconn(conn, close=True)
+            except Exception:
+                pass
+            conn = p.getconn()
+    return conn
 
 
 def release_connection(conn):
     if conn is None:
         return
     try:
+        if conn.status != psycopg2.extensions.STATUS_READY:
+            conn.rollback()
         get_pool().putconn(conn)
     except Exception as err:
         logger.error(f"error devolviendo conexion al pool: {err}")

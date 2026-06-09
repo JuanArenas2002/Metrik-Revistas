@@ -360,7 +360,7 @@ class PostgreSQLAdapter(
         if not raw:
             return raw
         normalizado = raw.strip().lower()
-        return PostgreSQLQueryAdapter._TIPO_VARIANTES.get(normalizado, normalizado)
+        return PostgreSQLAdapter._TIPO_VARIANTES.get(normalizado, normalizado)
 
     def save_scimago(self, journal: dict) -> dict:
         with self.conn.cursor() as cur:

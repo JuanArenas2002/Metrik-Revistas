@@ -24,7 +24,12 @@ class PostgreSQLUnitOfWork(UnitOfWork):
 
     def __enter__(self) -> "PostgreSQLUnitOfWork":
         self.conn = self._conn_provider()
-        self.conn.autocommit = False
+        try:
+            self.conn.autocommit = False
+        except Exception:
+            self._conn_releaser(self.conn)
+            self.conn = self._conn_provider()
+            self.conn.autocommit = False
         self._adapter = PostgreSQLAdapter(self.conn)
         # Expongo el MISMO adapter bajo cada puerto (cumple multiples interfaces)
         self.openalex = self._adapter
