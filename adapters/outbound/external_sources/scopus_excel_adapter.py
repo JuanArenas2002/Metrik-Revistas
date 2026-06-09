@@ -16,7 +16,8 @@ class ScopusExcelAdapter(ExternalSourceService):
         revistas = []
         try:
             wb = load_workbook(io.BytesIO(self._content), read_only=True, data_only=True)
-            ws = wb['Scopus Sources Mar. 2026']
+            sheet_name = next((s for s in wb.sheetnames if s.startswith('Scopus Sources')), wb.sheetnames[0])
+            ws = wb[sheet_name]
             headers = [cell.value for cell in next(ws.iter_rows(min_row=1, max_row=1))]
 
             for row in ws.iter_rows(min_row=2, values_only=True):
