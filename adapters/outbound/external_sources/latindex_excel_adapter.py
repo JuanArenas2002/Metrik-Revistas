@@ -1,12 +1,10 @@
+import io
 import logging
-import os
 from typing import List
 from openpyxl import load_workbook
 from domain.repositories.external_source_service import ExternalSourceService
 
 logger = logging.getLogger(__name__)
-
-SCRIPTS_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts'))
 
 _INDICES_CONOCIDOS = sorted([
     "ERIH PLUS (European Reference Index for the Humanities and Social Sciences)",
@@ -78,12 +76,12 @@ def parsear_indizaciones(val: str):
 class LatindexExcelAdapter(ExternalSourceService):
 
     def __init__(self):
-        self.excel_path = os.path.join(SCRIPTS_PATH, 'latindex_completo.xlsx')
+        self._content: bytes = None
 
     def fetch_journals(self, query: str = None, limit: int = None) -> List[dict]:
         revistas = []
         try:
-            wb = load_workbook(self.excel_path, read_only=True, data_only=True)
+            wb = load_workbook(io.BytesIO(self._content), read_only=True, data_only=True)
             ws = wb.active
             headers = [cell.value for cell in next(ws.iter_rows(min_row=1, max_row=1))]
 

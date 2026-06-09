@@ -136,10 +136,7 @@ async def trigger_etl_scimago(
             detail="No se pudo determinar el año. El archivo debe llamarse scimagojr_XXXX.csv",
         )
     anio = int(match.group(1))
-    csv_path = uc._source._get_csv_path(anio)
-    content = await file.read()
-    with open(csv_path, 'wb') as f:
-        f.write(content)
+    uc._source._content = await file.read()
     background_tasks.add_task(_run_uc_scimago_year, uc, anio)
     return {"mensaje": f"ETL de SCImago {anio} iniciado en segundo plano"}
 
@@ -171,9 +168,7 @@ async def trigger_etl_scopus_excel(
     uc: EtlScopusExcelUseCase = Depends(get_etl_scopus_excel_uc),
 ):
     """ETL Scopus — recibe el Excel y lo procesa en segundo plano."""
-    content = await file.read()
-    with open(uc._source.excel_path, 'wb') as f:
-        f.write(content)
+    uc._source._content = await file.read()
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
 
@@ -195,9 +190,7 @@ async def trigger_etl_latindex_excel(
     uc: EtlLatindexExcelUseCase = Depends(get_etl_latindex_excel_uc),
 ):
     """ETL Latindex — recibe el Excel y lo procesa en segundo plano."""
-    content = await file.read()
-    with open(uc._source.excel_path, 'wb') as f:
-        f.write(content)
+    uc._source._content = await file.read()
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Latindex Excel iniciado en segundo plano"}
 
@@ -231,9 +224,7 @@ async def etl_doaj(
     uc: EtlDoajUseCase = Depends(get_etl_doaj_uc),
 ):
     """ETL DOAJ — recibe el CSV y lo procesa de forma síncrona."""
-    content = await file.read()
-    with open(uc._source.csv_path, 'wb') as f:
-        f.write(content)
+    uc._source._content = await file.read()
     try:
         resultado = uc.execute()
         return {"status": "ok", **resultado.as_dict()}

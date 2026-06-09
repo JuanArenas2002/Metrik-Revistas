@@ -1,6 +1,6 @@
+import io
 import logging
 import csv
-import os
 import re
 from typing import List
 from dotenv import load_dotenv
@@ -9,28 +9,20 @@ from domain.repositories.external_source_service import ExternalSourceService
 load_dotenv(dotenv_path='.env')
 logger = logging.getLogger(__name__)
 
-SCRIPTS_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'scripts'))
-
 
 class SCImagoAdapter(ExternalSourceService):
 
     def __init__(self):
-        self.scripts_path = SCRIPTS_PATH
-
-    def _get_csv_path(self, anio: int) -> str:
-        return os.path.join(self.scripts_path, f'scimagojr_{anio}.csv')
+        self._content: bytes = None
 
     def fetch_journals(self, anio: int = 2025) -> List[dict]:
-        # lee el csv de scimago del año indicado y devuelve todas las revistas
         revistas = []
-        csv_path = self._get_csv_path(anio)
-
         for encoding in ('utf-8', 'latin-1'):
             try:
-                with open(csv_path, encoding=encoding, newline='') as f:
-                    reader = csv.DictReader(f, delimiter=';')
-                    for row in reader:
-                        revistas.append(row)
+                text = self._content.decode(encoding)
+                reader = csv.DictReader(io.StringIO(text), delimiter=';')
+                for row in reader:
+                    revistas.append(row)
                 logger.info(f"CSV {anio} leido: {len(revistas)} revistas")
                 break
             except UnicodeDecodeError:
