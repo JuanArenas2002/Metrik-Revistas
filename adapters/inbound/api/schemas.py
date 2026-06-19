@@ -12,6 +12,16 @@ class PublindexScrapeRequest(BaseModel):
     categorias: List[str]
 
 
+class LatindexCatalogoRequest(BaseModel):
+    paises: Optional[List[int]] = None
+
+
+class PublindexHomologadasRequest(BaseModel):
+    id_desde: int = 1300
+    id_hasta: int = 77999
+    num_workers: int = 20  # workers HTTP paralelos (sin Chrome). Máx recomendado: 50
+
+
 class RevistaResumen(BaseModel):
     source_id: Optional[str] = None
     titulo: Optional[str] = None
@@ -20,6 +30,7 @@ class RevistaResumen(BaseModel):
     editorial: Optional[str] = None
     pais: Optional[str] = None
     areas_tematicas: Optional[List[str]] = None
+    is_homologada: Optional[bool] = None
 
 
 class BusquedaRevistaResponse(BaseModel):

@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Up
 from fastapi.responses import StreamingResponse
 
 from adapters.inbound.api import log_stream
+from config.db_pool import get_connection, release_connection
 
 from adapters.inbound.api.dependencies import (
     get_etl_doaj_uc,
@@ -21,7 +22,8 @@ from adapters.inbound.api.dependencies import (
     get_etl_scopus_excel_uc,
     get_etl_scopus_uc,
 )
-from adapters.inbound.api.schemas import ScimagoScraperRequest
+from adapters.inbound.api.schemas import LatindexCatalogoRequest, ScimagoScraperRequest
+from adapters.outbound.database.postgresql_adapter import PostgreSQLAdapter
 from domain.use_cases import (
     EtlDoajUseCase,
     EtlIssnPortalActualizarUseCase,
@@ -63,6 +65,36 @@ async def stream_etl_logs():
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/historial")
+def historial_etl():
+    """Última ejecución registrada en log_extraccion por fuente ETL."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (fuente)
+                    fuente, estado, registros, mensaje, ejecutado_en
+                FROM log_extraccion
+                ORDER BY fuente, ejecutado_en DESC
+            """)
+            cols = ["fuente", "estado", "registros", "mensaje", "ejecutado_en"]
+            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+        return {
+            row["fuente"]: {
+                "estado": row["estado"],
+                "registros": row["registros"],
+                "mensaje": row["mensaje"],
+                "ejecutado_en": row["ejecutado_en"].isoformat() if row["ejecutado_en"] else None,
+            }
+            for row in rows
+        }
+    except Exception as err:
+        logger.error(f"Error obteniendo historial ETL: {err}")
+        raise HTTPException(status_code=500, detail="Error obteniendo historial ETL")
+    finally:
+        release_connection(conn)
 
 
 def _run_uc(uc, *args):
@@ -171,6 +203,65 @@ async def trigger_etl_scopus_excel(
     uc._source._content = await file.read()
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
+
+
+def _tarea_latindex_catalogo(pais_ids: list) -> None:
+    from adapters.outbound.external_sources.latindex_catalogo_scraper import (
+        PAISES,
+        scrape_latindex_catalogo,
+    )
+
+    def guardar(datos: dict) -> None:
+        conn = get_connection()
+        try:
+            adapter = PostgreSQLAdapter(conn)
+            adapter.save_latindex_catalogo(datos)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            release_connection(conn)
+
+    try:
+        ids = pais_ids or None
+        stats = scrape_latindex_catalogo(ids, callback_guardar=guardar)
+        g = stats.get("guardadas", 0)
+        e = stats.get("errores", 0)
+        p = stats.get("paises_procesados", 0)
+        logger.info(f"ETL_DONE guardadas={g} errores={e}")
+        conn = get_connection()
+        try:
+            adapter = PostgreSQLAdapter(conn)
+            adapter.registrar_log(
+                fuente="LATINDEX_CATALOGO",
+                query=f"paises={p}",
+                estado="exitoso" if e == 0 else "parcial",
+                registros=g,
+                mensaje=f"guardadas: {g}, errores: {e}, países: {p}",
+            )
+            conn.commit()
+        except Exception as log_err:
+            logger.warning(f"No se pudo registrar log Latindex catálogo: {log_err}")
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        finally:
+            release_connection(conn)
+    except Exception as err:
+        logger.error(f"ETL_ERROR: ETL Latindex catálogo: {err}")
+
+
+@router.post("/latindex-catalogo")
+def trigger_etl_latindex_catalogo(
+    request: LatindexCatalogoRequest,
+    background_tasks: BackgroundTasks,
+):
+    """Inicia el scraping del catálogo completo de Latindex en segundo plano."""
+    background_tasks.add_task(_tarea_latindex_catalogo, request.paises or [])
+    n = len(request.paises) if request.paises else "todos los"
+    return {"mensaje": f"Scraping catálogo Latindex iniciado para {n} país/es"}
 
 
 @router.post("/latindex")

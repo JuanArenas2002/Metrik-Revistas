@@ -53,9 +53,17 @@ class RevistaQueryRepository(ABC):
         """Cuenta revistas por frecuencia ignorando el filtro de frecuencia."""
 
     @abstractmethod
+    def contar_por_clasificacion_publindex(self, filtros: FiltrosRevista) -> List[dict]:
+        """Cuenta revistas en Publindex por clasificación, ignorando publindex_clasificacion."""
+
+    @abstractmethod
     def listar_cuartiles(self) -> List[str]:
         ...
 
     @abstractmethod
     def listar_editoriales(self, q: Optional[str] = None, limit: int = 20) -> List[str]:
         """Autocomplete de editoriales. Si q viene, hace ILIKE; sino lista las primeras N."""
+
+    @abstractmethod
+    def obtener_publindex_batch(self, issns: List[str]) -> Dict[str, str]:
+        """Devuelve {issn_sin_guion: clasificacion_actual} para una lista de ISSNs normalizados."""

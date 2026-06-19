@@ -25,7 +25,11 @@ CREATE INDEX IF NOT EXISTS idx_scopus_excelmar_eissn_normalized
 CREATE INDEX IF NOT EXISTS idx_scimago_eissn_normalized
     ON scimago_records (REPLACE(eissn, '-', ''));
 
+CREATE INDEX IF NOT EXISTS idx_publindex_issns_issn_norm
+    ON publindex_issns(REPLACE(issn, '-', ''));
+
 -- ANALYZE después de crear índices para que el planner los use de inmediato
 ANALYZE latindex_records;
 ANALYZE scimago_records;
 ANALYZE scopus_excelmar;
+ANALYZE publindex_issns;

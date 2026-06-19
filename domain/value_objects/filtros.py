@@ -18,6 +18,8 @@ class FiltrosRevista:
     pais: Optional[str] = None
     cuartiles: Optional[List[str]] = None
     editorial: Optional[str] = None
+    publindex_clasificaciones: Optional[List[str]] = None
+    homologada_clasificaciones: Optional[List[str]] = None   # <-- AÑADIR
     limit: int = 50
     offset: int = 0
 
