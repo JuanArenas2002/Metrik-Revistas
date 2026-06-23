@@ -28,6 +28,12 @@ app = FastAPI(
     version="2.0.0",
 )
 
+# Autenticación: valida el JWT emitido por el auth server central (CONVOCATORIA).
+# Se registra ANTES de CORS para que CORS quede como middleware más externo
+# (las respuestas 401 llevan headers CORS). Toda ruta no exenta exige token.
+from adapters.inbound.api.auth_guard import auth_middleware
+app.middleware("http")(auth_middleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
