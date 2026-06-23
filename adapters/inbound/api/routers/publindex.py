@@ -2,7 +2,7 @@
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from adapters.inbound.api.schemas import PublindexScrapeRequest
 from adapters.outbound.database.postgresql_adapter import PostgreSQLAdapter
@@ -10,6 +10,9 @@ from config.db_pool import get_connection, release_connection
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Publindex"])
+
+from adapters.inbound.api.auth_guard import require_permission
+_WRITE = [Depends(require_permission("revistas:write"))]
 
 CATEGORIAS_VALIDAS = ["A1", "A2", "B", "C"]
 
@@ -37,7 +40,7 @@ def _tarea_scrape_publindex(categorias: List[str]) -> None:
         logger.error(f"ETL Publindex error: {err}")
 
 
-@router.post("/etl/publindex/scrape")
+@router.post("/etl/publindex/scrape", dependencies=_WRITE)
 def trigger_scrape_publindex(
     request: PublindexScrapeRequest,
     background_tasks: BackgroundTasks,
