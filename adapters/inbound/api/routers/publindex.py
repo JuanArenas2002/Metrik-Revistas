@@ -280,7 +280,7 @@ def _tarea_publindex_homologadas(id_desde: int, id_hasta: int, num_workers: int 
         logger.error(f"ETL_ERROR: ETL Publindex Homologadas: {err}")
 
 
-@router.post("/etl/publindex/homologadas")
+@router.post("/etl/publindex/homologadas", dependencies=_WRITE)
 def trigger_homologadas(
     request: PublindexHomologadasRequest,
     background_tasks: BackgroundTasks,

@@ -209,8 +209,6 @@ async def trigger_etl_scopus_excel(
 
 
 
-@router.post("/latindex", dependencies=_WRITE)
-
 def _tarea_latindex_catalogo(pais_ids: list) -> None:
     from adapters.outbound.external_sources.latindex_catalogo_scraper import (
         PAISES,
@@ -259,7 +257,7 @@ def _tarea_latindex_catalogo(pais_ids: list) -> None:
         logger.error(f"ETL_ERROR: ETL Latindex catálogo: {err}")
 
 
-@router.post("/latindex-catalogo")
+@router.post("/latindex-catalogo", dependencies=_WRITE)
 def trigger_etl_latindex_catalogo(
     request: LatindexCatalogoRequest,
     background_tasks: BackgroundTasks,
@@ -270,8 +268,7 @@ def trigger_etl_latindex_catalogo(
     return {"mensaje": f"Scraping catálogo Latindex iniciado para {n} país/es"}
 
 
-@router.post("/latindex")
-
+@router.post("/latindex", dependencies=_WRITE)
 def trigger_etl_latindex(
     background_tasks: BackgroundTasks,
     uc: EtlLatindexUseCase = Depends(get_etl_latindex_uc),
