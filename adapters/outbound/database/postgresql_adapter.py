@@ -525,6 +525,120 @@ class PostgreSQLAdapter(
             )
         return True
 
+    def save_latindex_catalogo(self, journal: dict) -> bool:
+        indizaciones = journal.get("indizaciones")
+        if isinstance(indizaciones, str):
+            try:
+                import json as _json
+                indizaciones = _json.loads(indizaciones)
+            except Exception:
+                indizaciones = [indizaciones] if indizaciones else []
+        indizaciones = indizaciones or []
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO latindex_catalogo (
+                    folio, titulo, titulo_abreviado, pais, pais_revista,
+                    situacion, anio_inicio, anio_termino, frecuencia, otros_titulos,
+                    issn, eissn, idioma, tema, subtema,
+                    organismo_responsable, editorial, ciudad, estado_provincia,
+                    correo, datos_contacto, naturaleza_publicacion, naturaleza_organismo,
+                    derechos_uso, cargos, arbitrada, acceso_abierto,
+                    centro_acopio, fecha_ingreso, fecha_modificacion,
+                    notas, titulo_anterior, titulo_posterior, url_revista, en_catalogo
+                ) VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                ON CONFLICT (folio) DO UPDATE SET
+                    titulo                 = EXCLUDED.titulo,
+                    situacion              = EXCLUDED.situacion,
+                    issn                   = EXCLUDED.issn,
+                    eissn                  = EXCLUDED.eissn,
+                    naturaleza_publicacion = EXCLUDED.naturaleza_publicacion,
+                    derechos_uso           = EXCLUDED.derechos_uso,
+                    arbitrada              = EXCLUDED.arbitrada,
+                    acceso_abierto         = EXCLUDED.acceso_abierto,
+                    fecha_modificacion     = EXCLUDED.fecha_modificacion,
+                    notas                  = EXCLUDED.notas,
+                    url_revista            = EXCLUDED.url_revista,
+                    extraido_en            = NOW()
+                RETURNING id
+                """,
+                (
+                    journal.get("folio"),
+                    journal.get("titulo"),
+                    journal.get("titulo_abreviado"),
+                    journal.get("pais"),
+                    journal.get("pais_revista"),
+                    journal.get("situacion"),
+                    journal.get("anio_inicio"),
+                    journal.get("anio_termino"),
+                    journal.get("frecuencia"),
+                    journal.get("otros_titulos"),
+                    journal.get("issn"),
+                    journal.get("eissn"),
+                    journal.get("idioma"),
+                    journal.get("tema"),
+                    journal.get("subtema"),
+                    journal.get("organismo_responsable"),
+                    journal.get("editorial"),
+                    journal.get("ciudad"),
+                    journal.get("estado_provincia"),
+                    journal.get("correo"),
+                    journal.get("datos_contacto"),
+                    journal.get("naturaleza_publicacion"),
+                    journal.get("naturaleza_organismo"),
+                    journal.get("derechos_uso"),
+                    journal.get("cargos"),
+                    journal.get("arbitrada"),
+                    journal.get("acceso_abierto"),
+                    journal.get("centro_acopio"),
+                    journal.get("fecha_ingreso"),
+                    journal.get("fecha_modificacion"),
+                    journal.get("notas"),
+                    journal.get("titulo_anterior"),
+                    journal.get("titulo_posterior"),
+                    journal.get("url_revista"),
+                    journal.get("en_catalogo", True),
+                ),
+            )
+            row = cur.fetchone()
+            if row is None:
+                cur.execute("SELECT id FROM latindex_catalogo WHERE folio = %s", (journal.get("folio"),))
+                row = cur.fetchone()
+            catalogo_id = row[0]
+
+            if indizaciones:
+                # Asegurar que cada índice existe en la tabla maestra
+                cur.executemany(
+                    "INSERT INTO latindex_indices (nombre) VALUES (%s) ON CONFLICT (nombre) DO NOTHING",
+                    [(idx,) for idx in indizaciones],
+                )
+                # Obtener IDs de los índices
+                cur.execute(
+                    "SELECT id, nombre FROM latindex_indices WHERE nombre = ANY(%s)",
+                    (indizaciones,),
+                )
+                indice_ids = [row[0] for row in cur.fetchall()]
+                # Reemplazar relaciones
+                cur.execute(
+                    "DELETE FROM latindex_catalogo_indizaciones WHERE catalogo_id = %s",
+                    (catalogo_id,),
+                )
+                cur.executemany(
+                    "INSERT INTO latindex_catalogo_indizaciones (catalogo_id, indice_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    [(catalogo_id, iid) for iid in indice_ids],
+                )
+        return True
+
     # ============================================================
     # IssnPortalRepository
     # ============================================================
@@ -830,6 +944,16 @@ class PostgreSQLAdapter(
 
             resultado = dict(row)
 
+            for m in resultado.get("metricas_anuales") or []:
+                cats = m.get("categorias")
+                if isinstance(cats, str):
+                    try:
+                        m["categorias"] = json.loads(cats)
+                    except (ValueError, TypeError):
+                        m["categorias"] = []
+                elif cats is None:
+                    m["categorias"] = []
+
             indizaciones_raw = resultado.get("indizaciones")
             if indizaciones_raw:
                 try:
@@ -913,13 +1037,36 @@ class PostgreSQLAdapter(
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(
                 """
-                SELECT source_id, titulo, issn_print, eissn, editorial, pais, areas_tematicas
+                SELECT source_id::text, titulo, issn_print, eissn, editorial, pais,
+                       areas_tematicas, false AS is_homologada
                 FROM scimago_records
                 WHERE titulo ILIKE %s
+
+                UNION ALL
+
+                SELECT COALESCE(hom.issn_print, hom.issn_e) AS source_id,
+                       hom.titulo, hom.issn_print, hom.issn_e AS eissn,
+                       NULL AS editorial, NULL AS pais, NULL AS areas_tematicas,
+                       true AS is_homologada
+                FROM (
+                    SELECT DISTINCT ON (ph.titulo) ph.titulo, ph.issn_print, ph.issn_e
+                    FROM publindex_homologadas ph
+                    WHERE ph.titulo ILIKE %s
+                      AND (ph.issn_print IS NOT NULL OR ph.issn_e IS NOT NULL)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM scimago_records r2
+                          WHERE REPLACE(r2.issn_print,'-','') = REPLACE(ph.issn_print,'-','')
+                             OR REPLACE(r2.eissn,'-','')      = REPLACE(ph.issn_print,'-','')
+                             OR REPLACE(r2.issn_print,'-','') = REPLACE(ph.issn_e,'-','')
+                             OR REPLACE(r2.eissn,'-','')      = REPLACE(ph.issn_e,'-','')
+                      )
+                    ORDER BY ph.titulo
+                ) hom
+
                 ORDER BY titulo
                 LIMIT %s
                 """,
-                (f"%{q}%", limit),
+                (f"%{q}%", f"%{q}%", limit),
             )
             return [dict(r) for r in cur.fetchall()]
 
@@ -1246,6 +1393,25 @@ class PostgreSQLAdapter(
             """)
             params["asjc_codes"] = tuple(filtros.asjc_codes)
 
+        if filtros.publindex_clasificaciones:
+            condiciones.append("""
+                (
+                    REPLACE(r.issn_print,'-','') IN (
+                        SELECT REPLACE(pi.issn,'-','')
+                        FROM publindex_issns pi
+                        JOIN publindex_revistas pr ON pi.revista_id = pr.id
+                        WHERE pr.clasificacion_actual IN %(publindex_clasificaciones_frec)s
+                    )
+                    OR REPLACE(r.eissn,'-','') IN (
+                        SELECT REPLACE(pi.issn,'-','')
+                        FROM publindex_issns pi
+                        JOIN publindex_revistas pr ON pi.revista_id = pr.id
+                        WHERE pr.clasificacion_actual IN %(publindex_clasificaciones_frec)s
+                    )
+                )
+            """)
+            params["publindex_clasificaciones_frec"] = tuple(filtros.publindex_clasificaciones)
+
         where_clause = "WHERE " + " AND ".join(condiciones)
 
         query = f"""
@@ -1260,6 +1426,170 @@ class PostgreSQLAdapter(
             {where_clause}
             GROUP BY TRIM(l.frecuencia)
             ORDER BY TRIM(l.frecuencia)
+        """
+
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(query, params)
+            return [dict(r) for r in cur.fetchall()]
+
+    def contar_por_clasificacion_publindex(self, filtros: FiltrosRevista) -> List[dict]:
+        """Cuenta revistas por clasificación Publindex, solo las que también están en scimago_records."""
+        condiciones: List[str] = []
+        params: dict = {}
+
+        if filtros.open_access is True:
+            condiciones.append(
+                """(
+                    r.open_access = TRUE
+                    OR l.acceso_abierto = TRUE
+                    OR EXISTS (
+                        SELECT 1 FROM doaj_records d
+                        WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
+                           OR d.pissn = r.eissn   OR d.eissn = r.issn_print
+                    )
+                )"""
+            )
+        elif filtros.open_access is False:
+            condiciones.append(
+                """(
+                    COALESCE(r.open_access, FALSE) = FALSE
+                    AND COALESCE(l.acceso_abierto, FALSE) = FALSE
+                    AND NOT EXISTS (
+                        SELECT 1 FROM doaj_records d
+                        WHERE d.pissn = r.issn_print OR d.eissn = r.eissn
+                           OR d.pissn = r.eissn   OR d.eissn = r.issn_print
+                    )
+                )"""
+            )
+
+        if filtros.cobertura_desde is not None or filtros.cobertura_hasta is not None:
+            cob_conds = ["(REPLACE(se.issn,'-','') = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-',''))"]
+            if filtros.cobertura_hasta is not None:
+                cob_conds.append("sc.anio_inicio <= %(cob_hasta)s")
+                params["cob_hasta"] = filtros.cobertura_hasta
+            if filtros.cobertura_desde is not None:
+                cob_conds.append("(sc.anio_fin >= %(cob_desde)s OR sc.anio_fin IS NULL)")
+                params["cob_desde"] = filtros.cobertura_desde
+            condiciones.append(f"""
+                EXISTS (
+                    SELECT 1 FROM scopus_coverage sc
+                    JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                    WHERE {' AND '.join(cob_conds)}
+                )
+            """)
+
+        if filtros.pais:
+            condiciones.append("LOWER(TRIM(r.pais)) = LOWER(TRIM(%(pais)s))")
+            params["pais"] = filtros.pais
+
+        if filtros.tipo:
+            condiciones.append("LOWER(TRIM(r.tipo)) = LOWER(TRIM(%(tipo)s))")
+            params["tipo"] = filtros.tipo
+
+        if filtros.editorial:
+            condiciones.append("r.editorial ILIKE %(editorial)s")
+            params["editorial"] = f"%{filtros.editorial.strip()}%"
+
+        if filtros.cuartiles:
+            condiciones.append(
+                """
+                (SELECT sa3.cuartil FROM scimago_anual sa3
+                 WHERE sa3.source_id = r.source_id
+                 ORDER BY sa3.anio DESC LIMIT 1) IN %(cuartiles)s
+                """
+            )
+            params["cuartiles"] = tuple(filtros.cuartiles)
+
+        apc_exists_sql = """
+            EXISTS (
+                SELECT 1 FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (
+                    r.issn_print,
+                    SUBSTR(REPLACE(r.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.issn_print,'-',''),5,4),
+                    r.eissn,
+                    SUBSTR(REPLACE(r.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(r.eissn,'-',''),5,4)
+                ) AND o.apc_usd IS NOT NULL
+                {extra}
+            )
+        """
+        if filtros.apc_min is not None:
+            condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd >= %(apc_min)s"))
+            params["apc_min"] = filtros.apc_min
+        if filtros.apc_max is not None:
+            condiciones.append(apc_exists_sql.format(extra="AND o.apc_usd <= %(apc_max)s"))
+            params["apc_max"] = filtros.apc_max
+
+        if filtros.qs_broad_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
+                    WHERE sb.broad_id IN %(qs_broad_ids)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["qs_broad_ids"] = tuple(filtros.qs_broad_ids)
+
+        if filtros.qs_subject_ids:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra      ON ra.source_id = se.source_id
+                    JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+                    WHERE aqs.qs_subject_id IN %(qs_subject_ids)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["qs_subject_ids"] = tuple(filtros.qs_subject_ids)
+
+        if filtros.asjc_codes:
+            condiciones.append("""
+                EXISTS (
+                    SELECT 1
+                    FROM scopus_excelmar se
+                    JOIN revista_asjc ra ON ra.source_id = se.source_id
+                    WHERE ra.asjc_code IN %(asjc_codes)s
+                      AND (
+                          REPLACE(se.issn,'-','')  = REPLACE(r.issn_print,'-','') OR REPLACE(se.eissn,'-','') = REPLACE(r.eissn,'-','')
+                       OR REPLACE(se.issn,'-','')  = REPLACE(r.eissn,'-','')      OR REPLACE(se.eissn,'-','') = REPLACE(r.issn_print,'-','')
+                      )
+                )
+            """)
+            params["asjc_codes"] = tuple(filtros.asjc_codes)
+
+        if filtros.frecuencia:
+            condiciones.append("LOWER(TRIM(l.frecuencia)) = LOWER(TRIM(%(frecuencia)s))")
+            params["frecuencia"] = filtros.frecuencia
+
+        where_extra = " AND ".join(condiciones) if condiciones else ""
+        where_clause = f"WHERE {where_extra}" if where_extra else ""
+
+        query = f"""
+            SELECT pr.clasificacion_actual AS clasificacion, COUNT(DISTINCT r.source_id) AS cantidad
+            FROM scimago_records r
+            LEFT JOIN latindex_records l ON (
+                REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
+                OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
+            )
+            JOIN publindex_issns pi ON (
+                REPLACE(pi.issn,'-','') = REPLACE(r.issn_print,'-','')
+                OR REPLACE(pi.issn,'-','') = REPLACE(r.eissn,'-','')
+            )
+            JOIN publindex_revistas pr ON pi.revista_id = pr.id
+            {where_clause}
+            GROUP BY pr.clasificacion_actual
+            ORDER BY pr.clasificacion_actual
         """
 
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -1306,10 +1636,30 @@ class PostgreSQLAdapter(
             )
             return [row[0] for row in cur.fetchall()]
 
+    def obtener_publindex_batch(self, issns: List[str]) -> dict:
+        """Devuelve {issn_sin_guion: clasificacion_actual} para los ISSNs dados."""
+        if not issns:
+            return {}
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT REPLACE(pi.issn, '-', '') AS issn_norm, pr.clasificacion_actual
+                FROM publindex_issns pi
+                JOIN publindex_revistas pr ON pi.revista_id = pr.id
+                WHERE REPLACE(pi.issn, '-', '') = ANY(%s)
+                """,
+                (issns,),
+            )
+            return {row[0]: row[1] for row in cur.fetchall()}
+
     def filtrar(self, filtros: FiltrosRevista) -> Tuple[int, List[dict]]:
         """Filtro avanzado paginado con total real y sin N+1."""
         condiciones: List[str] = []
         params: dict = {}
+
+        # Modo exclusivo homologadas
+        if filtros.homologada_clasificaciones:
+            return self._filtrar_homologadas(filtros)
 
         if filtros.open_access is True:
             condiciones.append(
@@ -1460,20 +1810,82 @@ class PostgreSQLAdapter(
             """)
             params["asjc_codes"] = tuple(filtros.asjc_codes)
 
+        if filtros.publindex_clasificaciones:
+            # IN no-correlacionado: el planner materializa el set de ISSNs UNA vez
+            # y hace hash semi-join contra idx_scimago_issn_print_normalized /
+            # idx_scimago_eissn_normalized. Mucho más rápido que EXISTS correlacionado.
+            condiciones.append("""
+                (
+                    REPLACE(r.issn_print,'-','') IN (
+                        SELECT REPLACE(pi.issn,'-','')
+                        FROM publindex_issns pi
+                        JOIN publindex_revistas pr ON pi.revista_id = pr.id
+                        WHERE pr.clasificacion_actual IN %(publindex_clasificaciones)s
+                    )
+                    OR REPLACE(r.eissn,'-','') IN (
+                        SELECT REPLACE(pi.issn,'-','')
+                        FROM publindex_issns pi
+                        JOIN publindex_revistas pr ON pi.revista_id = pr.id
+                        WHERE pr.clasificacion_actual IN %(publindex_clasificaciones)s
+                    )
+                )
+            """)
+            params["publindex_clasificaciones"] = tuple(filtros.publindex_clasificaciones)
+
         where_extra = " AND ".join(condiciones) if condiciones else ""
         where_clause = f"WHERE {where_extra}" if where_extra else ""
 
-        # 1) Query liviana de conteo — sin LATERAL ni window function.
-        #    PostgreSQL puede usar index-only scan aqui; es mucho mas rapido
-        #    que COUNT(*) OVER() que fuerza a escanear todo antes de paginar.
-        count_query = f"""
-            SELECT COUNT(*) AS total
-            FROM scimago_records r
-            LEFT JOIN latindex_records l ON (
-                REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
-                OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
+        # Revistas que solo están en publindex_homologadas (sin match en scimago).
+        # Solo se incluyen cuando no hay filtros activos (no tienen metadatos de pais,
+        # tipo, open_access, etc.).
+        _not_in_scimago = """
+            NOT EXISTS (
+                SELECT 1 FROM scimago_records r2
+                WHERE REPLACE(r2.issn_print, '-', '') = REPLACE(ph.issn_print, '-', '')
+                   OR REPLACE(r2.eissn,      '-', '') = REPLACE(ph.issn_print, '-', '')
+                   OR REPLACE(r2.issn_print, '-', '') = REPLACE(ph.issn_e,     '-', '')
+                   OR REPLACE(r2.eissn,      '-', '') = REPLACE(ph.issn_e,     '-', '')
             )
-            {where_clause}
+        """
+        _hom_where = f"(ph.issn_print IS NOT NULL OR ph.issn_e IS NOT NULL) AND {_not_in_scimago}"
+
+        if not condiciones:
+            _hom_union = f"""
+                UNION ALL
+                SELECT
+                    NULL::bigint  AS source_id,
+                    ph.titulo,
+                    ph.issn_print,
+                    ph.issn_e     AS eissn,
+                    NULL::text    AS tipo,
+                    NULL          AS areas_tematicas,
+                    NULL::boolean AS open_access,
+                    FALSE         AS acceso_abierto,
+                    NULL::text    AS pais,
+                    NULL::text    AS editorial
+                FROM publindex_homologadas ph
+                WHERE {_hom_where}
+            """
+            _hom_count = f"""
+                UNION ALL
+                SELECT 1 FROM publindex_homologadas ph WHERE {_hom_where}
+            """
+        else:
+            _hom_union = ""
+            _hom_count = ""
+
+        # 1) Query liviana de conteo — sin LATERAL ni window function.
+        count_query = f"""
+            SELECT COUNT(*) AS total FROM (
+                SELECT 1
+                FROM scimago_records r
+                LEFT JOIN latindex_records l ON (
+                    REPLACE(l.issn_busqueda, '-', '') = REPLACE(r.issn_print, '-', '')
+                    OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
+                )
+                {where_clause}
+                {_hom_count}
+            ) _cnt
         """
         with self.conn.cursor() as cnt_cur:
             cnt_cur.execute(count_query, params)
@@ -1483,8 +1895,6 @@ class PostgreSQLAdapter(
             return (0, [])
 
         # 2) Query de datos paginada.
-        #    Estrategia anti-N+1: CTE filtra + pagina primero; LATERAL solo
-        #    corre sobre las N filas resultantes, no sobre todo el dataset.
         params["limit"] = filtros.limit
         params["offset"] = filtros.offset
 
@@ -1499,7 +1909,8 @@ class PostgreSQLAdapter(
                 OR REPLACE(l.issn, '-', '') = REPLACE(r.issn_print, '-', '')
             )
             {where_clause}
-            ORDER BY r.titulo
+            {_hom_union}
+            ORDER BY titulo
             LIMIT %(limit)s OFFSET %(offset)s
         """
 
@@ -1569,6 +1980,168 @@ class PostgreSQLAdapter(
             cur.execute(query, params)
             rows = cur.fetchall()
             return (total, [dict(r) for r in rows])
+
+    def _filtrar_homologadas(self, filtros: "FiltrosRevista") -> Tuple[int, List[dict]]:
+        """Modo exclusivo: revistas homologadas para las calificaciones dadas.
+        Calcula primero los ISSNs homologados (set pequeño) y luego join con scimago."""
+        califs = tuple(filtros.homologada_clasificaciones)
+        params: dict = {"califs": califs}
+
+        # CTE MATERIALIZED: calculada una sola vez sobre la tabla pequeña de homologadas.
+        # Evita hacer REPLACE() cruzado contra toda scimago_records por cada fila.
+        base_cte = """
+            WITH hom AS MATERIALIZED (
+                SELECT DISTINCT ON (COALESCE(
+                           REPLACE(ph.issn_print, '-', ''),
+                           REPLACE(ph.issn_e,    '-', '')
+                       ))
+                       ph.titulo,
+                       ph.issn_print,
+                       ph.issn_e,
+                       REPLACE(ph.issn_print, '-', '') AS ip_norm,
+                       REPLACE(ph.issn_e,    '-', '') AS ie_norm
+                FROM publindex_homologadas ph
+                WHERE (ph.issn_print IS NOT NULL OR ph.issn_e IS NOT NULL)
+                  AND EXISTS (
+                      SELECT 1 FROM publindex_homologadas_historial hh
+                      WHERE hh.homologada_id = ph.homologada_id
+                        AND hh.calificacion IN %(califs)s
+                  )
+            )
+        """
+
+        sql_scimago = """
+            SELECT r.source_id, r.titulo, r.issn_print, r.eissn, r.tipo,
+                   r.areas_tematicas, r.open_access,
+                   COALESCE(l.acceso_abierto, FALSE) AS acceso_abierto,
+                   r.pais, r.editorial
+            FROM scimago_records r
+            LEFT JOIN latindex_records l ON (
+                REPLACE(l.issn_busqueda,'-','') = REPLACE(r.issn_print,'-','')
+                OR REPLACE(l.issn,'-','') = REPLACE(r.issn_print,'-','')
+            )
+            WHERE EXISTS (
+                SELECT 1 FROM hom h
+                WHERE h.ip_norm = REPLACE(r.issn_print,'-','')
+                   OR h.ie_norm = REPLACE(r.issn_print,'-','')
+                   OR h.ip_norm = REPLACE(r.eissn,'-','')
+                   OR h.ie_norm = REPLACE(r.eissn,'-','')
+            )
+        """
+
+        sql_hom_only = """
+            SELECT NULL::text AS source_id, h.titulo, h.issn_print,
+                   h.issn_e AS eissn, NULL::text AS tipo, NULL AS areas_tematicas,
+                   NULL::boolean AS open_access, FALSE AS acceso_abierto,
+                   NULL::text AS pais, NULL::text AS editorial
+            FROM hom h
+            WHERE NOT EXISTS (
+                SELECT 1 FROM scimago_records r2
+                WHERE REPLACE(r2.issn_print,'-','') = h.ip_norm
+                   OR REPLACE(r2.eissn,'-','')      = h.ip_norm
+                   OR REPLACE(r2.issn_print,'-','') = h.ie_norm
+                   OR REPLACE(r2.eissn,'-','')      = h.ie_norm
+            )
+        """
+
+        count_sql = f"""
+            {base_cte}
+            SELECT COUNT(*) FROM (
+                {sql_scimago}
+                UNION ALL
+                {sql_hom_only}
+            ) _cnt
+        """
+        with self.conn.cursor() as cnt_cur:
+            cnt_cur.execute(count_sql, params)
+            total = int(cnt_cur.fetchone()[0] or 0)
+
+        if total == 0:
+            return (0, [])
+
+        params["limit"] = filtros.limit
+        params["offset"] = filtros.offset
+
+        data_sql = f"""
+            {base_cte},
+            pagina AS (
+                {sql_scimago}
+                UNION ALL
+                {sql_hom_only}
+                ORDER BY titulo
+                LIMIT %(limit)s OFFSET %(offset)s
+            )
+            SELECT
+                p.titulo, p.issn_print, p.eissn, p.tipo, p.areas_tematicas,
+                p.open_access,
+                (p.open_access = TRUE OR p.acceso_abierto = TRUE
+                 OR EXISTS (SELECT 1 FROM doaj_records d2
+                            WHERE d2.pissn = p.issn_print OR d2.eissn = p.eissn
+                               OR d2.pissn = p.eissn   OR d2.eissn = p.issn_print)
+                ) AS open_access_efectivo,
+                p.pais, p.editorial,
+                cobertura.data AS cobertura_periodos,
+                ultima.data    AS ultima_metrica,
+                apc_oa.apc_usd    AS apc_openalex,
+                apc_oa.apc_moneda AS apc_moneda,
+                apc_oa.apc_precio AS apc_precio_original,
+                apc_doaj.valor    AS apc_doaj,
+                COALESCE(apc_oa.apc_usd::text, apc_doaj.valor) AS apc_display
+            FROM pagina p
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_object('cuartil', sa2.cuartil, 'sjr', sa2.sjr, 'anio', sa2.anio) AS data
+                FROM scimago_anual sa2
+                WHERE sa2.source_id = p.source_id
+                ORDER BY sa2.anio DESC LIMIT 1
+            ) ultima ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_object('inicio', sc.anio_inicio, 'fin', sc.anio_fin) ORDER BY sc.anio_inicio) AS data
+                FROM scopus_coverage sc
+                JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                WHERE REPLACE(se.issn,'-','') = REPLACE(p.issn_print,'-','')
+                   OR REPLACE(se.eissn,'-','') = REPLACE(p.eissn,'-','')
+            ) cobertura ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT o.apc_usd, o.apc_moneda, o.apc_precio
+                FROM openalex_records o
+                JOIN revista_issn_index i ON o.id = i.openalex_record_id
+                WHERE i.issn IN (
+                    p.issn_print,
+                    SUBSTR(REPLACE(p.issn_print,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.issn_print,'-',''),5,4),
+                    p.eissn,
+                    SUBSTR(REPLACE(p.eissn,'-',''),1,4)||'-'||SUBSTR(REPLACE(p.eissn,'-',''),5,4)
+                ) AND o.apc_usd IS NOT NULL
+                LIMIT 1
+            ) apc_oa ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT d.apc_max::text AS valor
+                FROM doaj_records d
+                WHERE d.pissn = p.issn_print OR d.eissn = p.eissn
+                   OR d.pissn = p.eissn   OR d.eissn = p.issn_print
+                LIMIT 1
+            ) apc_doaj ON TRUE
+            ORDER BY p.titulo
+        """
+
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(data_sql, params)
+            rows = cur.fetchall()
+            return (total, [dict(r) for r in rows])
+
+    def contar_por_calificacion_homologadas(self) -> list[dict]:
+        """Cuenta revistas únicas por calificación en publindex_homologadas (cualquier historial)."""
+        sql = """
+            SELECT h.calificacion, COUNT(DISTINCT COALESCE(ph.issn_print, ph.issn_e)) AS cantidad
+            FROM publindex_homologadas ph
+            JOIN publindex_homologadas_historial h ON h.homologada_id = ph.homologada_id
+            WHERE (ph.issn_print IS NOT NULL OR ph.issn_e IS NOT NULL)
+              AND h.calificacion IS NOT NULL
+            GROUP BY h.calificacion
+            ORDER BY h.calificacion
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql)
+            return [dict(r) for r in cur.fetchall()]
 
     # legacy alias para compat con call-sites externos
     def filtrar_revistas(self, **kwargs) -> Tuple[int, List[dict]]:
@@ -1645,6 +2218,41 @@ class PostgreSQLAdapter(
 
         return revista_id
 
+    def obtener_mapa_issn_clasificacion(self) -> dict:
+        """Devuelve {issn_sin_guion: clasificacion_actual} para todas las revistas en Publindex."""
+        sql = """
+            SELECT REPLACE(pi.issn, '-', '') AS issn_norm, pr.clasificacion_actual
+            FROM publindex_issns pi
+            JOIN publindex_revistas pr ON pi.revista_id = pr.id
+            WHERE pr.clasificacion_actual IS NOT NULL AND pr.clasificacion_actual != ''
+        """
+        with self.conn.cursor() as cur:
+            cur.execute(sql)
+            return {row[0]: row[1] for row in cur.fetchall()}
+
+    def obtener_mapa_homologadas(self) -> dict:
+        """Devuelve {issn_sin_guion: calificacion_mas_reciente} para todas las homologadas."""
+        sql = """
+            SELECT REPLACE(COALESCE(ph.issn_print, ph.issn_e), '-', '') AS issn_norm,
+                   h.calificacion
+            FROM publindex_homologadas ph
+            JOIN LATERAL (
+                SELECT calificacion
+                FROM publindex_homologadas_historial
+                WHERE homologada_id = ph.homologada_id
+                ORDER BY vigencia DESC NULLS LAST
+                LIMIT 1
+            ) h ON TRUE
+            WHERE COALESCE(ph.issn_print, ph.issn_e) IS NOT NULL
+        """
+        with self.conn.cursor() as cur:
+            cur.execute(sql)
+            result: dict = {}
+            for row in cur.fetchall():
+                if row[0]:
+                    result[row[0]] = row[1]
+            return result
+
     def obtener_revistas_publindex(self, clasificacion: Optional[str] = None) -> list[dict]:
         where = "WHERE r.clasificacion_actual = %s" if clasificacion else ""
         params = (clasificacion,) if clasificacion else ()
@@ -1685,6 +2293,146 @@ class PostgreSQLAdapter(
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(sql, (revista_id,))
             return [dict(row) for row in cur.fetchall()]
+
+    def save_publindex_homologada(self, journal: dict) -> None:
+        historial: list[dict] = journal.get("historial") or []
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO publindex_homologadas (homologada_id, titulo, issn_print, issn_e)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (homologada_id) DO UPDATE SET
+                    titulo     = EXCLUDED.titulo,
+                    issn_print = EXCLUDED.issn_print,
+                    issn_e     = EXCLUDED.issn_e,
+                    extraido_en = NOW()
+                """,
+                (
+                    journal["homologada_id"],
+                    journal.get("titulo"),
+                    journal.get("issn_print"),
+                    journal.get("issn_e"),
+                ),
+            )
+            # Reemplazar historial completo
+            cur.execute(
+                "DELETE FROM publindex_homologadas_historial WHERE homologada_id = %s",
+                (journal["homologada_id"],),
+            )
+            if historial:
+                psycopg2.extras.execute_batch(
+                    cur,
+                    """
+                    INSERT INTO publindex_homologadas_historial
+                        (homologada_id, calificacion, vigencia, sires)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    [
+                        (
+                            journal["homologada_id"],
+                            h.get("calificacion"),
+                            h.get("vigencia"),
+                            h.get("sires"),
+                        )
+                        for h in historial
+                    ],
+                )
+
+    def _obtener_homologadas_historial_por_issns(self, candidatos: list[str]) -> list[dict]:
+        placeholders = ",".join(["%s"] * len(candidatos))
+        sql = f"""
+            SELECT h.calificacion, h.vigencia, h.sires
+            FROM publindex_homologadas ph
+            JOIN publindex_homologadas_historial h ON h.homologada_id = ph.homologada_id
+            WHERE ph.issn_print IN ({placeholders})
+               OR ph.issn_e     IN ({placeholders})
+            ORDER BY COALESCE(CAST(SUBSTRING(h.vigencia FROM '(\\d{{4}})\\s*$') AS INTEGER), 0) DESC NULLS LAST
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql, tuple(candidatos) * 2)
+            return [dict(row) for row in cur.fetchall()]
+
+    def obtener_publindex_por_issn(self, issn: str, eissn: Optional[str] = None) -> dict | None:
+        # Construye variantes normalizadas para issn e (opcionalmente) eissn.
+        # El filtro de revistas usa OR sobre ambos campos, así que el detalle
+        # debe hacer lo mismo para no devolver 404 cuando la entrada en
+        # publindex_issns usa el eissn en vez del issn_print.
+        def variantes(raw: str) -> list[str]:
+            clean = raw.replace("-", "")
+            dash  = f"{clean[:4]}-{clean[4:]}" if len(clean) == 8 else raw
+            return [clean, dash]
+
+        candidatos: list[str] = variantes(issn)
+        if eissn and eissn != issn:
+            candidatos.extend(variantes(eissn))
+        # deduplicar manteniendo orden
+        candidatos = list(dict.fromkeys(candidatos))
+
+        placeholders = ",".join(["%s"] * len(candidatos))
+        sql = f"""
+            SELECT
+                r.id,
+                r.nombre,
+                r.email,
+                r.url_web,
+                r.clasificacion_actual,
+                r.fecha_extraccion,
+                COALESCE(
+                    array_agg(DISTINCT pi.issn) FILTER (WHERE pi.issn IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS issns,
+                COALESCE(
+                    array_agg(DISTINCT inst.nombre) FILTER (WHERE inst.nombre IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS instituciones
+            FROM publindex_issns lookup
+            JOIN publindex_revistas r    ON r.id = lookup.revista_id
+            LEFT JOIN publindex_issns pi ON pi.revista_id = r.id
+            LEFT JOIN publindex_instituciones inst ON inst.revista_id = r.id
+            WHERE lookup.issn IN ({placeholders})
+            GROUP BY r.id
+            LIMIT 1
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql, tuple(candidatos))
+            row = cur.fetchone()
+            if not row:
+                # No está en Publindex regular — revisar si tiene homologadas
+                homologadas = self._obtener_homologadas_historial_por_issns(candidatos)
+                if not homologadas:
+                    return None
+                # Obtener el título desde publindex_homologadas
+                placeholders_h = ",".join(["%s"] * len(candidatos))
+                with self.conn.cursor() as cur2:
+                    cur2.execute(
+                        f"""SELECT titulo, issn_print, issn_e FROM publindex_homologadas
+                            WHERE issn_print IN ({placeholders_h})
+                               OR issn_e     IN ({placeholders_h})
+                            LIMIT 1""",
+                        tuple(candidatos) * 2,
+                    )
+                    titulo_row = cur2.fetchone()
+                titulo_hom      = titulo_row[0] if titulo_row else None
+                issn_print_hom  = titulo_row[1] if titulo_row else None
+                issn_e_hom      = titulo_row[2] if titulo_row else None
+                return {
+                    "id": None,
+                    "nombre": titulo_hom,
+                    "email": None,
+                    "url_web": None,
+                    "clasificacion_actual": None,
+                    "fecha_extraccion": None,
+                    "issn_print": issn_print_hom,
+                    "issn_e": issn_e_hom,
+                    "issns": [],
+                    "instituciones": [],
+                    "historial": [],
+                    "homologadas_historial": homologadas,
+                }
+            revista = dict(row)
+            revista["historial"] = self.obtener_historial_revista_publindex(revista["id"])
+            revista["homologadas_historial"] = self._obtener_homologadas_historial_por_issns(candidatos)
+            return revista
 
 
 # ============================================================

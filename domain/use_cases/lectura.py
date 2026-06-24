@@ -1,4 +1,5 @@
 """Use cases de lectura. Cada clase orquesta puertos para resolver un caso de uso."""
+import dataclasses
 import hashlib
 import io
 import json
@@ -38,24 +39,25 @@ class ExportarRevistasExcelUseCase:
         self._uow_factory = uow_factory
 
     def execute(self, filtros: FiltrosRevista) -> io.BytesIO:
-        exportar_filtros = FiltrosRevista(
-            open_access=filtros.open_access,
-            frecuencia=filtros.frecuencia,
-            tipo=filtros.tipo,
-            cobertura_desde=filtros.cobertura_desde,
-            cobertura_hasta=filtros.cobertura_hasta,
-            apc_min=filtros.apc_min,
-            apc_max=filtros.apc_max,
-            pais=filtros.pais,
-            limit=self.MAX_FILAS,
-            offset=0,
-        )
+        exportar_filtros = dataclasses.replace(filtros, limit=self.MAX_FILAS, offset=0)
         with self._uow_factory() as uow:
             _, revistas = uow.query.filtrar(exportar_filtros)
+            if not revistas:
+                raise ValueError("No hay revistas que coincidan con los filtros aplicados")
+            issns_norm = list({
+                i.replace("-", "")
+                for r in revistas
+                for i in (r.get("issn_print") or "", r.get("eissn") or "")
+                if i
+            })
+            publindex_map = uow.query.obtener_publindex_batch(issns_norm)
 
         filas = []
         for r in revistas:
             metrica = r.get("ultima_metrica") or {}
+            ip = (r.get("issn_print") or "").replace("-", "")
+            ei = (r.get("eissn") or "").replace("-", "")
+            clasif = publindex_map.get(ip) or publindex_map.get(ei)
             fila = {
                 "Título": r.get("titulo"),
                 "ISSN Print": r.get("issn_print"),
@@ -71,6 +73,7 @@ class ExportarRevistasExcelUseCase:
                 "APC (USD)": r.get("apc_display"),
                 "Moneda Original": r.get("apc_moneda"),
                 "Precio Original": r.get("apc_precio_original"),
+                "Publindex": clasif,
             }
             if r.get("coincidencias") is not None:
                 fila["Coincidencias de Áreas"] = r.get("coincidencias")
@@ -180,6 +183,7 @@ class ContarPorFrecuenciaUseCase:
             "pais": filtros.pais,
             "cuartiles": filtros.cuartiles,
             "editorial": filtros.editorial,
+            "publindex_clasificaciones": filtros.publindex_clasificaciones,
         }
         raw = json.dumps(data, sort_keys=True, default=str)
         return hashlib.md5(raw.encode()).hexdigest()
