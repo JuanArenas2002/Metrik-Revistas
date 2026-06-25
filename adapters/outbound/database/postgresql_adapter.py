@@ -884,84 +884,19 @@ class PostgreSQLAdapter(
     # RevistaQueryRepository
     # ============================================================
     def find_completa(self, issn: IssnNormalizado, anio: Optional[int] = None) -> Optional[dict]:
+        """Toda la informacion disponible de una revista por ISSN, venga de la
+        fuente que venga. Base: SCImago si existe (con o sin metricas anuales);
+        si no, se arma desde Latindex / Scopus / Publindex. Devuelve None (404)
+        solo si NINGUNA fuente conoce el ISSN.
+        ponytail: no incluye issn_portal_records en la base; agregar si se pide."""
         with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute(
-                """
-                SELECT
-                    r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
-                    r.editorial, r.pais, r.region, r.open_access, r.coverage,
-                    r.areas_tematicas,
-                    json_agg(
-                        json_build_object(
-                            'anio', a.anio,
-                            'cuartil', a.cuartil,
-                            'sjr', a.sjr,
-                            'h_index', a.h_index,
-                            'total_docs', a.total_docs,
-                            'total_docs_3years', a.total_docs_3years,
-                            'total_citas_3years', a.total_citas_3years,
-                            'citas_por_doc', a.citas_por_doc,
-                            'categorias', a.categorias
-                        ) ORDER BY a.anio
-                    ) AS metricas_anuales,
-                    l.organismo_responsable,
-                    l.naturaleza_publicacion,
-                    l.indizaciones,
-                    l.derechos_uso,
-                    l.arbitrada,
-                    l.notas,
-                    l.frecuencia,
-                    (
-                        SELECT json_agg(json_build_object(
-                            'anio_inicio', sc.anio_inicio,
-                            'anio_fin', sc.anio_fin
-                        ))
-                        FROM scopus_coverage sc
-                        JOIN scopus_excelmar se ON sc.source_id = se.source_id
-                        WHERE se.issn IN (%s, %s) OR se.eissn IN (%s, %s)
-                    ) AS cobertura
-                FROM scimago_records r
-                JOIN scimago_anual a ON r.source_id = a.source_id
-                LEFT JOIN latindex_records l ON (
-                    l.issn_busqueda IN (%s, %s) OR l.issn IN (%s, %s)
-                )
-                WHERE r.issn_print IN (%s, %s) OR r.eissn IN (%s, %s)
-                GROUP BY r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
-                    r.editorial, r.pais, r.region, r.open_access, r.coverage,
-                    r.areas_tematicas,
-                    l.organismo_responsable, l.naturaleza_publicacion,
-                    l.indizaciones, l.derechos_uso, l.arbitrada, l.notas, l.frecuencia
-                """,
-                (
-                    issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
-                    issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
-                    issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
-                ),
-            )
-            row = cur.fetchone()
-            if not row:
+            publindex = self.obtener_publindex_por_issn(issn.con_guion)
+
+            resultado = self._buscar_base_scimago(cur, issn)
+            if resultado is None:
+                resultado = self._buscar_base_otras_fuentes(cur, issn, publindex)
+            if resultado is None:
                 return None
-
-            resultado = dict(row)
-
-            for m in resultado.get("metricas_anuales") or []:
-                cats = m.get("categorias")
-                if isinstance(cats, str):
-                    try:
-                        m["categorias"] = json.loads(cats)
-                    except (ValueError, TypeError):
-                        m["categorias"] = []
-                elif cats is None:
-                    m["categorias"] = []
-
-            indizaciones_raw = resultado.get("indizaciones")
-            if indizaciones_raw:
-                try:
-                    resultado["indizaciones"] = json.loads(indizaciones_raw)
-                except (ValueError, TypeError):
-                    resultado["indizaciones"] = [
-                        i.strip() for i in indizaciones_raw.split("\n") if i.strip()
-                    ]
 
             if anio is not None and resultado.get("metricas_anuales"):
                 metricas = resultado["metricas_anuales"]
@@ -979,9 +914,164 @@ class PostgreSQLAdapter(
             resultado["apc_usd"] = apc_usd
             resultado["apc_moneda"] = apc_moneda
             resultado["apc_precio_original"] = float(apc_precio) if apc_precio is not None else None
+            resultado["publindex"] = publindex
             resultado["fuentes"] = self._fuentes_metadata(apc_fuente)
 
             return resultado
+
+    @staticmethod
+    def _parse_indizaciones(raw):
+        """Latindex guarda indizaciones como JSON o como texto con saltos de linea."""
+        if not raw:
+            return raw
+        try:
+            return json.loads(raw)
+        except (ValueError, TypeError):
+            return [i.strip() for i in raw.split("\n") if i.strip()]
+
+    def _buscar_base_scimago(self, cur, issn: IssnNormalizado) -> Optional[dict]:
+        """Base SCImago. LEFT JOIN con scimago_anual: incluye revistas sin metricas
+        (metricas_anuales = []). Devuelve None si el ISSN no esta en scimago_records."""
+        cur.execute(
+            """
+            SELECT
+                r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
+                r.editorial, r.pais, r.region, r.open_access, r.coverage,
+                r.areas_tematicas,
+                COALESCE(
+                    json_agg(
+                        json_build_object(
+                            'anio', a.anio,
+                            'cuartil', a.cuartil,
+                            'sjr', a.sjr,
+                            'h_index', a.h_index,
+                            'total_docs', a.total_docs,
+                            'total_docs_3years', a.total_docs_3years,
+                            'total_citas_3years', a.total_citas_3years,
+                            'citas_por_doc', a.citas_por_doc,
+                            'categorias', a.categorias
+                        ) ORDER BY a.anio
+                    ) FILTER (WHERE a.anio IS NOT NULL),
+                    '[]'::json
+                ) AS metricas_anuales,
+                l.organismo_responsable,
+                l.naturaleza_publicacion,
+                l.indizaciones,
+                l.derechos_uso,
+                l.arbitrada,
+                l.notas,
+                l.frecuencia,
+                (
+                    SELECT json_agg(json_build_object(
+                        'anio_inicio', sc.anio_inicio,
+                        'anio_fin', sc.anio_fin
+                    ))
+                    FROM scopus_coverage sc
+                    JOIN scopus_excelmar se ON sc.source_id = se.source_id
+                    WHERE se.issn IN (%s, %s) OR se.eissn IN (%s, %s)
+                ) AS cobertura
+            FROM scimago_records r
+            LEFT JOIN scimago_anual a ON r.source_id = a.source_id
+            LEFT JOIN latindex_records l ON (
+                l.issn_busqueda IN (%s, %s) OR l.issn IN (%s, %s)
+            )
+            WHERE r.issn_print IN (%s, %s) OR r.eissn IN (%s, %s)
+            GROUP BY r.source_id, r.titulo, r.tipo, r.issn_print, r.eissn,
+                r.editorial, r.pais, r.region, r.open_access, r.coverage,
+                r.areas_tematicas,
+                l.organismo_responsable, l.naturaleza_publicacion,
+                l.indizaciones, l.derechos_uso, l.arbitrada, l.notas, l.frecuencia
+            """,
+            (
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
+            ),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+
+        resultado = dict(row)
+        for m in resultado.get("metricas_anuales") or []:
+            cats = m.get("categorias")
+            if isinstance(cats, str):
+                try:
+                    m["categorias"] = json.loads(cats)
+                except (ValueError, TypeError):
+                    m["categorias"] = []
+            elif cats is None:
+                m["categorias"] = []
+
+        resultado["indizaciones"] = self._parse_indizaciones(resultado.get("indizaciones"))
+        return resultado
+
+    def _buscar_base_otras_fuentes(
+        self, cur, issn: IssnNormalizado, publindex: Optional[dict]
+    ) -> Optional[dict]:
+        """Arma la base cuando la revista NO esta en SCImago, combinando
+        Latindex + Scopus + Publindex. Devuelve None si ninguna la conoce."""
+        variantes = (issn.limpio, issn.con_guion)
+
+        cur.execute(
+            """
+            SELECT titulo, pais, organismo_responsable, naturaleza_publicacion,
+                   indizaciones, derechos_uso, arbitrada, notas, frecuencia,
+                   acceso_abierto, issn_busqueda, issn
+            FROM latindex_records
+            WHERE issn_busqueda IN (%s, %s) OR issn IN (%s, %s)
+            LIMIT 1
+            """,
+            variantes * 2,
+        )
+        lat = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT se.titulo, se.editorial, se.issn, se.eissn, se.source_type,
+                   (
+                       SELECT json_agg(json_build_object(
+                           'anio_inicio', sc.anio_inicio, 'anio_fin', sc.anio_fin))
+                       FROM scopus_coverage sc WHERE sc.source_id = se.source_id
+                   ) AS cobertura
+            FROM scopus_excelmar se
+            WHERE se.issn IN (%s, %s) OR se.eissn IN (%s, %s)
+            LIMIT 1
+            """,
+            variantes * 2,
+        )
+        sco = cur.fetchone()
+
+        if not lat and not sco and not publindex:
+            return None
+
+        lat = dict(lat) if lat else {}
+        sco = dict(sco) if sco else {}
+        pub = publindex or {}
+
+        return {
+            "source_id": None,
+            "titulo": lat.get("titulo") or sco.get("titulo") or pub.get("nombre"),
+            "tipo": sco.get("source_type"),
+            "issn_print": (lat.get("issn_busqueda") or sco.get("issn")
+                           or pub.get("issn_print") or issn.con_guion),
+            "eissn": sco.get("eissn") or pub.get("issn_e") or lat.get("issn"),
+            "editorial": sco.get("editorial"),
+            "pais": lat.get("pais"),
+            "region": None,
+            "open_access": lat.get("acceso_abierto"),
+            "coverage": None,
+            "areas_tematicas": None,
+            "metricas_anuales": [],
+            "organismo_responsable": lat.get("organismo_responsable"),
+            "naturaleza_publicacion": lat.get("naturaleza_publicacion"),
+            "indizaciones": self._parse_indizaciones(lat.get("indizaciones")),
+            "derechos_uso": lat.get("derechos_uso"),
+            "arbitrada": lat.get("arbitrada"),
+            "notas": lat.get("notas"),
+            "frecuencia": lat.get("frecuencia"),
+            "cobertura": sco.get("cobertura"),
+        }
 
     def _resolver_apc(
         self, issn: IssnNormalizado, cur
@@ -1026,6 +1116,7 @@ class PostgreSQLAdapter(
             "indizaciones": "Latindex", "derechos_uso": "Latindex",
             "arbitrada": "Latindex", "notas": "Latindex", "frecuencia": "Latindex",
             "cobertura": "Scopus",
+            "publindex": "Publindex",
             "apc_usd": apc_fuente if apc_fuente else "No disponible",
         }
 
