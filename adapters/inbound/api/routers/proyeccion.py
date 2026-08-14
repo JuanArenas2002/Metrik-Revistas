@@ -10,11 +10,8 @@ from domain.use_cases import ProyectarCuartilesUseCase
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Revistas"])
 
-from adapters.inbound.api.auth_guard import require_permission
-_WRITE = [Depends(require_permission("revistas:write"))]
 
-
-@router.post("/revistas/proyectar", dependencies=_WRITE)
+@router.post("/revistas/proyectar")
 def proyectar_cuartiles(
     file: UploadFile = File(...),
     uc: ProyectarCuartilesUseCase = Depends(get_proyectar_uc),

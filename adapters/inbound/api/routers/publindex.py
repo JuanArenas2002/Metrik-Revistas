@@ -22,9 +22,6 @@ from domain.value_objects import FiltrosRevista
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Publindex"])
 
-from adapters.inbound.api.auth_guard import require_permission
-_WRITE = [Depends(require_permission("revistas:write"))]
-
 CATEGORIAS_VALIDAS = ["A1", "A2", "B", "C"]
 
 _MAPA_CACHE: dict = {}
@@ -83,7 +80,7 @@ def _tarea_scrape_publindex(categorias: List[str]) -> None:
         logger.error(f"ETL_ERROR: ETL Publindex: {err}")
 
 
-@router.post("/etl/publindex/scrape", dependencies=_WRITE)
+@router.post("/etl/publindex/scrape")
 def trigger_scrape_publindex(
     request: PublindexScrapeRequest,
     background_tasks: BackgroundTasks,
@@ -280,7 +277,7 @@ def _tarea_publindex_homologadas(id_desde: int, id_hasta: int, num_workers: int 
         logger.error(f"ETL_ERROR: ETL Publindex Homologadas: {err}")
 
 
-@router.post("/etl/publindex/homologadas", dependencies=_WRITE)
+@router.post("/etl/publindex/homologadas")
 def trigger_homologadas(
     request: PublindexHomologadasRequest,
     background_tasks: BackgroundTasks,
