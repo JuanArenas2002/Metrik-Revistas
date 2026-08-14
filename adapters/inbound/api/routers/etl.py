@@ -204,6 +204,7 @@ async def trigger_etl_scopus_excel(
 ):
     """ETL Scopus — recibe el Excel y lo procesa en segundo plano."""
     uc._source._content = await file.read()
+    uc._source._filename = file.filename
     background_tasks.add_task(_run_uc, uc)
     return {"mensaje": "ETL de Scopus Excel iniciado en segundo plano"}
 

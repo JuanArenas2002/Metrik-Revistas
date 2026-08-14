@@ -103,6 +103,7 @@ class PostgreSQLAdapter(
                     cited_by_count = EXCLUDED.cited_by_count,
                     h_index = EXCLUDED.h_index,
                     counts_by_year = EXCLUDED.counts_by_year,
+                    ods = EXCLUDED.ods,
                     apc_usd = EXCLUDED.apc_usd,
                     apc_moneda = EXCLUDED.apc_moneda,
                     apc_precio = EXCLUDED.apc_precio,
@@ -285,7 +286,13 @@ class PostgreSQLAdapter(
     save_scopus_excel = save_excel
 
     def save_coverage(self, source_id: str, coverage: str) -> bool:
-        if not coverage or not source_id:
+        if not source_id:
+            return False
+        # ponytail: el Excel es la fuente de verdad; se borra y reinserta para que
+        # una revista descontinuada/con coverage recortado no arrastre rangos viejos
+        with self.conn.cursor() as cur:
+            cur.execute("DELETE FROM scopus_coverage WHERE source_id = %s", (source_id,))
+        if not coverage:
             return False
         rangos = []
         for parte in coverage.split(";"):
@@ -914,6 +921,7 @@ class PostgreSQLAdapter(
             resultado["apc_usd"] = apc_usd
             resultado["apc_moneda"] = apc_moneda
             resultado["apc_precio_original"] = float(apc_precio) if apc_precio is not None else None
+            resultado["ods"] = self._resolver_ods(issn, cur)
             resultado["publindex"] = publindex
             resultado["fuentes"] = self._fuentes_metadata(apc_fuente)
 
@@ -969,7 +977,15 @@ class PostgreSQLAdapter(
                     FROM scopus_coverage sc
                     JOIN scopus_excelmar se ON sc.source_id = se.source_id
                     WHERE se.issn IN (%s, %s) OR se.eissn IN (%s, %s)
-                ) AS cobertura
+                ) AS cobertura,
+                (
+                    SELECT json_build_object(
+                        'activa', se2.activa,
+                        'descontinuada', se2.descontinuada_scopus)
+                    FROM scopus_excelmar se2
+                    WHERE se2.issn IN (%s, %s) OR se2.eissn IN (%s, %s)
+                    LIMIT 1
+                ) AS estado_scopus
             FROM scimago_records r
             LEFT JOIN scimago_anual a ON r.source_id = a.source_id
             LEFT JOIN latindex_records l ON (
@@ -983,9 +999,10 @@ class PostgreSQLAdapter(
                 l.indizaciones, l.derechos_uso, l.arbitrada, l.notas, l.frecuencia
             """,
             (
-                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
-                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
-                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,  # cobertura
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,  # estado_scopus
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,  # join latindex
+                issn.limpio, issn.con_guion, issn.limpio, issn.con_guion,  # where
             ),
         )
         row = cur.fetchone()
@@ -993,6 +1010,9 @@ class PostgreSQLAdapter(
             return None
 
         resultado = dict(row)
+        estado = resultado.pop("estado_scopus", None) or {}
+        resultado["scopus_activa"] = estado.get("activa")
+        resultado["descontinuada_scopus"] = estado.get("descontinuada")
         for m in resultado.get("metricas_anuales") or []:
             cats = m.get("categorias")
             if isinstance(cats, str):
@@ -1029,6 +1049,7 @@ class PostgreSQLAdapter(
         cur.execute(
             """
             SELECT se.titulo, se.editorial, se.issn, se.eissn, se.source_type,
+                   se.activa, se.descontinuada_scopus,
                    (
                        SELECT json_agg(json_build_object(
                            'anio_inicio', sc.anio_inicio, 'anio_fin', sc.anio_fin))
@@ -1071,6 +1092,8 @@ class PostgreSQLAdapter(
             "notas": lat.get("notas"),
             "frecuencia": lat.get("frecuencia"),
             "cobertura": sco.get("cobertura"),
+            "scopus_activa": sco.get("activa"),
+            "descontinuada_scopus": sco.get("descontinuada_scopus"),
         }
 
     def _resolver_apc(
@@ -1104,6 +1127,20 @@ class PostgreSQLAdapter(
             return apc.valor_usd, apc.fuente, None, None
         return None, None, None, None
 
+    def _resolver_ods(self, issn: IssnNormalizado, cur) -> list:
+        """ODS de la revista desde openalex_records (los pobla el ETL de OpenAlex)."""
+        cur.execute(
+            """
+            SELECT o.ods FROM openalex_records o
+            JOIN revista_issn_index i ON o.id = i.openalex_record_id
+            WHERE i.issn IN (%s, %s) AND o.ods IS NOT NULL
+            LIMIT 1
+            """,
+            (issn.limpio, issn.con_guion),
+        )
+        row = cur.fetchone()
+        return row["ods"] if row and row.get("ods") else []
+
     @staticmethod
     def _fuentes_metadata(apc_fuente: Optional[str]) -> dict:
         return {
@@ -1116,7 +1153,10 @@ class PostgreSQLAdapter(
             "indizaciones": "Latindex", "derechos_uso": "Latindex",
             "arbitrada": "Latindex", "notas": "Latindex", "frecuencia": "Latindex",
             "cobertura": "Scopus",
+            "scopus_activa": "Scopus",
+            "descontinuada_scopus": "Scopus",
             "publindex": "Publindex",
+            "ods": "OpenAlex",
             "apc_usd": apc_fuente if apc_fuente else "No disponible",
         }
 
