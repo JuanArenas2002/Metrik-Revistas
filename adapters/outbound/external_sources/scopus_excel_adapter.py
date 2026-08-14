@@ -11,6 +11,7 @@ class ScopusExcelAdapter(ExternalSourceService):
 
     def __init__(self):
         self._content: bytes = None
+        self._filename: str = None  # nombre real del archivo subido, para el log
 
     def fetch_journals(self, query: str = None, limit: int = None) -> List[dict]:
         revistas = []

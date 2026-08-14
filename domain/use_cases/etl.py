@@ -308,7 +308,7 @@ class EtlScopusExcelUseCase(_BaseEtl):
 
         logger.info(f"Scopus Excel listo - guardadas: {resultado.guardadas}, errores: {resultado.errores}")
         self._registrar(
-            "SCOPUS_EXCEL", "scopus_Mar_2026.xlsx", resultado,
+            "SCOPUS_EXCEL", getattr(self._source, "_filename", None) or "scopus.xlsx", resultado,
             f"guardadas: {resultado.guardadas}, errores: {resultado.errores}",
         )
         return resultado

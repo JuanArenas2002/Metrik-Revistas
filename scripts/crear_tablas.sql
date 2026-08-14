@@ -183,7 +183,9 @@ CREATE TABLE IF NOT EXISTS scopus_excelMar (
     issn                 VARCHAR(20),
     eissn                VARCHAR(20),
     activa               BOOLEAN,
-    coverage             VARCHAR(200),
+    -- TEXT y no VARCHAR(n): revistas antiguas acumulan decenas de tramos
+    -- ("2007-2026; 1995-1997; 1984-1993; ...") y el string crece cada anio
+    coverage             TEXT,
     descontinuada_scopus BOOLEAN,
     idiomas              VARCHAR(200),
     medline              BOOLEAN,
