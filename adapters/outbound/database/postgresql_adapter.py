@@ -2425,6 +2425,29 @@ class PostgreSQLAdapter(
             cur.execute(sql, (revista_id,))
             return [dict(row) for row in cur.fetchall()]
 
+    def obtener_historial_convocatorias(self) -> list[dict]:
+        """Historial completo: una fila por revista y convocatoria (IBN Publindex).
+
+        Ordena por el año que trae el IBN, no por `vigencia`, que es texto libre
+        y se ordena mal alfabéticamente.
+        """
+        sql = r"""
+            SELECT r.nombre                AS revista,
+                   r.clasificacion_actual  AS clasificacion_actual,
+                   h.ibn                   AS convocatoria,
+                   h.clasificacion         AS clasificacion_convocatoria,
+                   h.issn                  AS issn,
+                   h.vigencia              AS vigencia
+            FROM publindex_historial h
+            JOIN publindex_revistas r ON r.id = h.revista_id
+            ORDER BY COALESCE(CAST(SUBSTRING(h.ibn FROM '(\d{4})') AS INTEGER), 0) DESC,
+                     r.nombre ASC,
+                     h.ibn ASC
+        """
+        with self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(sql)
+            return [dict(row) for row in cur.fetchall()]
+
     def save_publindex_homologada(self, journal: dict) -> None:
         historial: list[dict] = journal.get("historial") or []
         with self.conn.cursor() as cur:

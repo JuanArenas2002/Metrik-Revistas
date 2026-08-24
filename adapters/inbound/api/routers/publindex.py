@@ -1,5 +1,6 @@
 """Endpoints Publindex — scraping ETL + consultas."""
 import dataclasses
+import io
 import hashlib
 import json
 import logging
@@ -9,12 +10,14 @@ from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 
 from adapters.inbound.api.schemas import PublindexHomologadasRequest, PublindexScrapeRequest
 from adapters.outbound.database.postgresql_adapter import PostgreSQLAdapter
 from config.db_pool import get_connection, release_connection
+import pandas as pd
+
 from domain.value_objects import FiltrosRevista
 
 logger = logging.getLogger(__name__)
@@ -332,6 +335,51 @@ def publindex_por_issn(issn: str, eissn: Optional[str] = Query(None, description
     except Exception as err:
         logger.error(f"Error buscando Publindex por ISSN {issn}: {err}")
         raise HTTPException(status_code=500, detail=str(err))
+    finally:
+        release_connection(conn)
+
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+COLUMNAS_HISTORIAL = {
+    "revista": "Revista",
+    "clasificacion_actual": "Clasificación actual",
+    "convocatoria": "Convocatoria",
+    "clasificacion_convocatoria": "Clasificación en la convocatoria",
+    "issn": "ISSN",
+    "vigencia": "Vigencia",
+}
+
+
+@router.get("/publindex/historial/excel", summary="Exportar historial de convocatorias a Excel")
+def exportar_historial_convocatorias_excel():
+    """Excel con el historial completo de convocatorias Publindex en la BD.
+
+    Una fila por revista y convocatoria, de la mas reciente a la mas antigua.
+    """
+    conn = get_connection()
+    try:
+        adapter = PostgreSQLAdapter(conn)
+        filas = adapter.obtener_historial_convocatorias()
+        if not filas:
+            raise HTTPException(status_code=404, detail="No hay historial de convocatorias en la base de datos")
+
+        df = pd.DataFrame(filas)[list(COLUMNAS_HISTORIAL)].rename(columns=COLUMNAS_HISTORIAL)
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Convocatorias")
+        output.seek(0)
+
+        return StreamingResponse(
+            output,
+            media_type=XLSX_MIME,
+            headers={"Content-Disposition": "attachment; filename=publindex_historial_convocatorias.xlsx"},
+        )
+    except HTTPException:
+        raise
+    except Exception as err:
+        logger.error(f"Error exportando historial de convocatorias: {err}")
+        raise HTTPException(status_code=500, detail="Error generando Excel")
     finally:
         release_connection(conn)
 
