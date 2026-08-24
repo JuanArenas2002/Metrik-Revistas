@@ -7,8 +7,6 @@ import time
 from typing import List, Optional
 
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -29,6 +27,17 @@ _MAPA_CACHE_TTL = 3600  # 1 hora
 
 _CONTEOS_CACHE: dict = {}
 _CONTEOS_TTL = 60  # 1 minuto
+
+
+def _invalidar_caches_publindex() -> None:
+    """Limpia las caches en memoria tras un ETL que cambia clasificaciones.
+
+    Sin esto, /publindex/mapa sigue sirviendo el mapa viejo hasta 1 hora despues
+    de una nueva convocatoria y parece que el ETL no hizo nada.
+    """
+    _MAPA_CACHE.clear()
+    _CONTEOS_CACHE.clear()
+    logger.info("[PUBLINDEX] caches de mapa y conteos invalidadas")
 
 
 def _conteos_cache_key(filtros) -> str:
@@ -56,6 +65,7 @@ def _tarea_scrape_publindex(categorias: List[str]) -> None:
         stats = scrape_publindex(categorias, callback_guardar=guardar)
         guardadas = stats.get("guardadas", 0) if isinstance(stats, dict) else 0
         errores = stats.get("errores", 0) if isinstance(stats, dict) else 0
+        _invalidar_caches_publindex()
         logger.info(f"ETL_DONE guardadas={guardadas} errores={errores}")
         conn = get_connection()
         try:
