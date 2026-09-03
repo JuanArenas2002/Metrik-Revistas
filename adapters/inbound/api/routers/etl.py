@@ -41,9 +41,6 @@ from domain.use_cases import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/etl", tags=["ETL"])
 
-from adapters.inbound.api.auth_guard import require_permission
-_WRITE = [Depends(require_permission("revistas:write"))]
-
 
 @router.get("/logs")
 async def stream_etl_logs():
@@ -126,7 +123,7 @@ def _run_uc_scimago_year(uc, anio: int):
         logger.error(f"ETL_ERROR: ETL SCImago {anio}: {err}")
 
 
-@router.post("/openalex", dependencies=_WRITE)
+@router.post("/openalex")
 def trigger_etl_openalex(
     background_tasks: BackgroundTasks,
     uc: EtlOpenAlexUseCase = Depends(get_etl_openalex_uc),
@@ -136,7 +133,7 @@ def trigger_etl_openalex(
     return {"mensaje": "ETL de OpenAlex iniciado en segundo plano"}
 
 
-@router.patch("/openalex/actualizar", dependencies=_WRITE)
+@router.patch("/openalex/actualizar")
 def actualizar_openalex(uc: EtlOpenAlexActualizarUseCase = Depends(get_etl_openalex_actualizar_uc)):
     """Actualiza revistas existentes en OpenAlex y busca nuevas."""
     try:
@@ -147,7 +144,7 @@ def actualizar_openalex(uc: EtlOpenAlexActualizarUseCase = Depends(get_etl_opena
         raise HTTPException(status_code=500, detail="Error en actualización OpenAlex")
 
 
-@router.post("/scopus", dependencies=_WRITE)
+@router.post("/scopus")
 def trigger_etl_scopus(
     background_tasks: BackgroundTasks,
     uc: EtlScopusUseCase = Depends(get_etl_scopus_uc),
@@ -157,7 +154,7 @@ def trigger_etl_scopus(
     return {"mensaje": "ETL de Scopus iniciado en segundo plano"}
 
 
-@router.post("/scimago-excel", dependencies=_WRITE)
+@router.post("/scimago-excel")
 async def trigger_etl_scimago(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -176,7 +173,7 @@ async def trigger_etl_scimago(
     return {"mensaje": f"ETL de SCImago {anio} iniciado en segundo plano"}
 
 
-@router.post("/scimago-scraper", dependencies=_WRITE)
+@router.post("/scimago-scraper")
 def trigger_scimago_scraper(
     request: ScimagoScraperRequest,
     uc: EtlScimagoScraperUseCase = Depends(get_etl_scimago_scraper_uc),
@@ -196,7 +193,7 @@ def trigger_scimago_scraper(
         raise HTTPException(status_code=500, detail=str(err))
 
 
-@router.post("/scopus-excel", dependencies=_WRITE)
+@router.post("/scopus-excel")
 async def trigger_etl_scopus_excel(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -258,7 +255,7 @@ def _tarea_latindex_catalogo(pais_ids: list) -> None:
         logger.error(f"ETL_ERROR: ETL Latindex catálogo: {err}")
 
 
-@router.post("/latindex-catalogo", dependencies=_WRITE)
+@router.post("/latindex-catalogo")
 def trigger_etl_latindex_catalogo(
     request: LatindexCatalogoRequest,
     background_tasks: BackgroundTasks,
@@ -269,7 +266,7 @@ def trigger_etl_latindex_catalogo(
     return {"mensaje": f"Scraping catálogo Latindex iniciado para {n} país/es"}
 
 
-@router.post("/latindex", dependencies=_WRITE)
+@router.post("/latindex")
 def trigger_etl_latindex(
     background_tasks: BackgroundTasks,
     uc: EtlLatindexUseCase = Depends(get_etl_latindex_uc),
@@ -279,7 +276,7 @@ def trigger_etl_latindex(
     return {"mensaje": "ETL de Latindex iniciado en segundo plano"}
 
 
-@router.post("/latindex-excel", dependencies=_WRITE)
+@router.post("/latindex-excel")
 async def trigger_etl_latindex_excel(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -291,7 +288,7 @@ async def trigger_etl_latindex_excel(
     return {"mensaje": "ETL de Latindex Excel iniciado en segundo plano"}
 
 
-@router.post("/issn-portal", dependencies=_WRITE)
+@router.post("/issn-portal")
 def trigger_etl_issn_portal(
     background_tasks: BackgroundTasks,
     uc: EtlIssnPortalUseCase = Depends(get_etl_issn_portal_uc),
@@ -301,7 +298,7 @@ def trigger_etl_issn_portal(
     return {"mensaje": "ETL de portal ISSN iniciado en segundo plano"}
 
 
-@router.patch("/issn-portal/actualizar", dependencies=_WRITE)
+@router.patch("/issn-portal/actualizar")
 def actualizar_issn_portal(
     uc: EtlIssnPortalActualizarUseCase = Depends(get_etl_issn_portal_actualizar_uc),
 ):
@@ -314,7 +311,7 @@ def actualizar_issn_portal(
         raise HTTPException(status_code=500, detail="Error en actualización portal ISSN")
 
 
-@router.post("/doaj-excel", dependencies=_WRITE)
+@router.post("/doaj-excel")
 async def etl_doaj(
     file: UploadFile = File(...),
     uc: EtlDoajUseCase = Depends(get_etl_doaj_uc),
