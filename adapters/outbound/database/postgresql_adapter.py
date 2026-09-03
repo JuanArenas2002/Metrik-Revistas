@@ -922,6 +922,8 @@ class PostgreSQLAdapter(
             resultado["apc_moneda"] = apc_moneda
             resultado["apc_precio_original"] = float(apc_precio) if apc_precio is not None else None
             resultado["ods"] = self._resolver_ods(issn, cur)
+            resultado["clasificacion_qs"] = self._resolver_clasificacion_qs(issn, cur)
+            resultado["qs_broad_areas"] = self._resolver_qs_broad_areas(issn, cur)
             resultado["publindex"] = publindex
             resultado["fuentes"] = self._fuentes_metadata(apc_fuente)
 
@@ -1127,6 +1129,40 @@ class PostgreSQLAdapter(
             return apc.valor_usd, apc.fuente, None, None
         return None, None, None, None
 
+    def _resolver_clasificacion_qs(self, issn: IssnNormalizado, cur) -> list:
+        """Cascada QS Broad -> QS Subject -> ASJC Subject Area -> ASJC Code.
+
+        Lee los codigos de scopus_excelmar.asjc_codes ("2746; 2711; ...") y no de
+        revista_asjc: esa tabla la poblo una vez cargar_qs_asjc.py y el ETL mensual
+        no la mantiene, asi que le faltan las revistas nuevas. El string si viene
+        con cada carga del Excel.
+
+        LEFT JOIN en toda la cadena: un codigo sin nombre o sin QS aparece igual,
+        con los niveles superiores en null, en vez de desaparecer.
+        """
+        cur.execute(
+            r"""
+            SELECT DISTINCT
+                   b.nombre             AS qs_broad_faculty_area,
+                   s.nombre             AS qs_subject_area,
+                   ac.asjc_subject_name AS asjc_subject_area,
+                   codigo               AS asjc_code
+            FROM scopus_excelmar se
+            CROSS JOIN LATERAL regexp_split_to_table(se.asjc_codes, '\s*;\s*') AS codigo
+            LEFT JOIN asjc_classification ac   ON ac.asjc_code = codigo
+            LEFT JOIN asjc_qs_subject aqs      ON aqs.asjc_code = codigo
+            LEFT JOIN qs_subject_area s        ON s.id = aqs.qs_subject_id
+            LEFT JOIN qs_subject_broad sb      ON sb.qs_subject_id = s.id
+            LEFT JOIN qs_broad_faculty_area b  ON b.id = sb.broad_id
+            WHERE (se.issn IN (%s, %s) OR se.eissn IN (%s, %s))
+              AND se.asjc_codes IS NOT NULL AND se.asjc_codes <> ''
+              AND codigo <> ''
+            ORDER BY 1, 2, 4
+            """,
+            (issn.limpio, issn.con_guion, issn.limpio, issn.con_guion),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
     def _resolver_ods(self, issn: IssnNormalizado, cur) -> list:
         """ODS de la revista desde openalex_records (los pobla el ETL de OpenAlex)."""
         cur.execute(
@@ -1140,6 +1176,36 @@ class PostgreSQLAdapter(
         )
         row = cur.fetchone()
         return row["ods"] if row and row.get("ods") else []
+
+    def _resolver_qs_broad_areas(self, issn: IssnNormalizado, cur) -> list:
+        """Gran area QS (Arts and Humanities / Engineering and Technology /
+        Life Sciences and Medicine / Natural Sciences / Social Sciences and
+        Management) de la revista, via su clasificacion ASJC en Scopus.
+
+        Cadena: scopus_excelmar (ISSN -> source_id) -> revista_asjc (source_id
+        -> asjc_code) -> asjc_qs_subject (asjc_code -> qs_subject_id) ->
+        qs_subject_broad (qs_subject_id -> broad_id) -> qs_broad_faculty_area.
+        Una revista puede caer en varias areas (p.ej. Environmental Sciences
+        pertenece a 4); se devuelven todas, sin duplicados.
+
+        Mismo criterio de comparacion de ISSN que el filtro `/revistas/filtrar
+        ?qs_broad=`, para que detalle y filtro sean consistentes entre si.
+        """
+        cur.execute(
+            """
+            SELECT DISTINCT b.id, b.nombre
+            FROM scopus_excelmar se
+            JOIN revista_asjc ra      ON ra.source_id = se.source_id
+            JOIN asjc_qs_subject aqs  ON aqs.asjc_code = ra.asjc_code
+            JOIN qs_subject_broad sb  ON sb.qs_subject_id = aqs.qs_subject_id
+            JOIN qs_broad_faculty_area b ON b.id = sb.broad_id
+            WHERE REPLACE(se.issn, '-', '')  = %(limpio)s
+               OR REPLACE(se.eissn, '-', '') = %(limpio)s
+            ORDER BY b.nombre
+            """,
+            {"limpio": issn.limpio},
+        )
+        return [{"id": r["id"], "nombre": r["nombre"]} for r in cur.fetchall()]
 
     @staticmethod
     def _fuentes_metadata(apc_fuente: Optional[str]) -> dict:
@@ -1157,6 +1223,8 @@ class PostgreSQLAdapter(
             "descontinuada_scopus": "Scopus",
             "publindex": "Publindex",
             "ods": "OpenAlex",
+            "clasificacion_qs": "Scopus ASJC + QS Rankings",
+            "qs_broad_areas": "Scopus (ASJC) + clasificacion QS",
             "apc_usd": apc_fuente if apc_fuente else "No disponible",
         }
 
