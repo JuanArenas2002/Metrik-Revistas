@@ -10,7 +10,6 @@ click==8.3.3
 colorama==0.4.6
 et_xmlfile==2.0.0
 fastapi==0.136.1
-forex-python==1.9.2
 h11==0.16.0
 idna==3.13
 numpy==2.4.4

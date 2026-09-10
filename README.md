@@ -30,7 +30,6 @@ Consume múltiples fuentes externas (OpenAlex, Scopus, SCImago, Latindex, DOAJ, 
 - **psycopg2** + `ThreadedConnectionPool` — driver y pool de conexiones
 - **pandas** — procesamiento de Excel/CSV
 - **Selenium** — scraping (SCImago, Latindex, Portal ISSN)
-- **forex-python** — conversión de monedas (APC)
 
 ---
 
