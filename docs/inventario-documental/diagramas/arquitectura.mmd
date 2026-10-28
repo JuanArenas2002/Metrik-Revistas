@@ -1,0 +1,68 @@
+%% Arquitectura real (commit aceca08, rama produccion). Fuente: adapters/, domain/, config/.
+%% Lo marcado "inferido" no tiene evidencia directa en el repositorio.
+flowchart LR
+    subgraph Clientes
+        FE["Metri-K-app (frontend React/Vite)<br/>src/services/api.ts, etlRevistasService.ts<br/>ETL: http://localhost:8002 (hardcoded)"]
+        SW["Swagger /docs"]
+        CLI["main.py (CLI: ETL OpenAlex)"]
+        SCR["scripts/*.py (mantenimiento)"]
+    end
+
+    subgraph API["FastAPI app — adapters/inbound/api/fastapi_app.py<br/>Sin autenticacion · CORS *"]
+        R1["routers/revistas.py<br/>filtrar · excel · conteos · ficha ISSN · busqueda"]
+        R2["routers/metadatos.py<br/>catalogos de filtros"]
+        R3["routers/proyeccion.py<br/>CSV cuartiles"]
+        R4["routers/etl.py<br/>11 ETL + SSE logs + historial"]
+        R5["routers/publindex.py<br/>consultas + 2 scrapers<br/>(SQL directo, sin use case)"]
+        BG["BackgroundTasks (en proceso)"]
+        SSE["log_stream.py (SSE)"]
+        DEP["dependencies.py (composition root)"]
+    end
+
+    subgraph Dominio["domain/"]
+        UCL["use_cases/lectura.py (14)"]
+        UCE["use_cases/etl.py (11)"]
+        SRV["services: ApcResolver, IssnNormalizer"]
+        PORT["repositories/* (puertos ABC) + UnitOfWork"]
+    end
+
+    subgraph Salida["adapters/outbound/"]
+        UOW["PostgreSQLUnitOfWork"]
+        PGA["PostgreSQLAdapter (SQL manual)"]
+        EXT["external_sources/* (13 adaptadores)"]
+    end
+
+    POOL["config/db_pool.py<br/>ThreadedConnectionPool"]
+    DB[("PostgreSQL<br/>DATABASE_URL")]
+
+    subgraph Externos["Servicios externos"]
+        OA["api.openalex.org"]
+        ELS["api.elsevier.com (Scopus)"]
+        SJR["www.scimagojr.com (scraping)"]
+        LAT["www.latindex.org (scraping)"]
+        ISSN["portal.issn.org (scraping)"]
+        PUB["scienti.minciencias.gov.co/publindex<br/>(Selenium + API publica)"]
+        FX["api.frankfurter.app (tasas de cambio)"]
+    end
+
+    FILES["Archivos subidos por el operador<br/>SCImago CSV · Scopus XLSX · Latindex XLSX · DOAJ CSV · CSV de proyeccion"]
+
+    FE --> API
+    SW --> API
+    FILES --> R4
+    FILES --> R3
+    R1 & R2 & R3 --> DEP --> UCL
+    R4 --> DEP --> UCE
+    R4 --> BG
+    R5 --> BG
+    R4 --> SSE
+    UCL & UCE --> PORT
+    PORT -. implementado por .-> UOW --> PGA --> POOL --> DB
+    R5 --> PGA
+    UCE --> EXT
+    R5 --> EXT
+    SRV --> FX
+    EXT --> OA & ELS & SJR & LAT & ISSN & PUB
+    CLI --> UCE
+    SCR --> DB
+    SCR --> OA

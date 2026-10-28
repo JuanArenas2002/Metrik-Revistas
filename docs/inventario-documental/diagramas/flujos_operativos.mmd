@@ -1,0 +1,39 @@
+%% Flujos operativos reconstruidos del codigo. Pasos humanos (H), automaticos (A), validaciones (V).
+%% Fuente: adapters/inbound/api/routers/etl.py, publindex.py, domain/use_cases/etl.py
+flowchart TD
+    subgraph F1["Flujo 1 · Carga de archivo (SCImago CSV / Scopus XLSX / Latindex XLSX / DOAJ CSV)"]
+        A1["H: descargar archivo del portal de la fuente"] --> A2["H: POST /etl/&lt;fuente&gt; multipart 'file'"]
+        A2 --> A3{"V: SCImago — nombre contiene un año de 4 digitos?"}
+        A3 -- no --> A3e["400 'No se pudo determinar el año'"]
+        A3 -- si / otras fuentes --> A4["A: bytes en memoria → adapter._content"]
+        A4 --> A5{"DOAJ?"}
+        A5 -- si --> A6["A: procesa sincrono → {status, guardadas, errores}"]
+        A5 -- no --> A7["A: BackgroundTasks → 200 '{mensaje: iniciado}'"]
+        A7 --> A8["A: por fila: parsear → UoW → upsert → commit (fila atomica)"]
+        A6 --> A8
+        A8 --> A9["A: log_extraccion (exitoso | parcial)"]
+        A9 --> A10["A: log 'ETL_DONE guardadas=N errores=M' por SSE"]
+        A10 --> A11["H: verificar GET /etl/historial y contadores"]
+        A11 --> A12{"Fue Scopus Excel?"}
+        A12 -- si --> A13["H/tecnico: python scripts/cargar_qs_asjc.py<br/>(refresca revista_asjc para filtro qs_broad/qs_subject/asjc)"]
+    end
+
+    subgraph F2["Flujo 2 · Extraccion por API / scraping (OpenAlex, Scopus, Latindex, Portal ISSN, Publindex)"]
+        B1["H: POST /etl/&lt;fuente&gt; (sin cuerpo o con JSON)"] --> B2["A: BackgroundTasks (excepto PATCH .../actualizar y scimago-scraper: sincronos)"]
+        B2 --> B3["A: obtener universo de ISSN/IDs<br/>(API paginada, tabla propia o rango de IDs)"]
+        B3 --> B4["A: por item: HTTP/Selenium con pausas aleatorias → upsert"]
+        B4 --> B5["A: log_extraccion + ETL_DONE / ETL_ERROR"]
+        B5 --> B6{"Publindex?"}
+        B6 -- clasificadas --> B7["A: invalida caches /publindex/mapa y conteos"]
+        B6 -- homologadas --> B8["Sin cache asociada: datos visibles de inmediato"]
+    end
+
+    subgraph F3["Flujo 3 · Consulta"]
+        C1["Cliente: GET /qs-broad, /paises, ... (catalogos)"] --> C2["GET /revistas/filtrar?..."]
+        C2 --> C3{"V: qs_broad/qs_subject enteros; asjc 4 digitos; cuartil Q1-Q4; limit<=200"}
+        C3 -- invalido --> C3e["400"]
+        C3 -- ok --> C4["FiltrarRevistasUseCase → SQL dinamico sobre SCImago + Latindex + DOAJ + Scopus + OpenAlex + Publindex"]
+        C4 --> C5["JSON paginado {total,count,limit,offset,revistas}"]
+        C2 --> C6["GET /revistas/filtrar/excel (max 5000) → .xlsx"]
+        C5 --> C7["GET /revistas/{issn}?anio= → ficha consolidada (404 si ninguna fuente la conoce)"]
+    end
