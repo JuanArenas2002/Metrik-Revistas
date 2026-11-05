@@ -27,6 +27,88 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Revistas"])
 
 
+def _construir_filtros(
+    *,
+    qs_broad: Optional[str] = None,
+    qs_subject: Optional[str] = None,
+    asjc_code: Optional[str] = None,
+    open_access: Optional[bool] = None,
+    frecuencia: Optional[str] = None,
+    tipo: Optional[str] = None,
+    cobertura_desde: Optional[int] = None,
+    cobertura_hasta: Optional[int] = None,
+    apc_min: Optional[int] = None,
+    apc_max: Optional[int] = None,
+    pais: Optional[str] = None,
+    cuartil: Optional[str] = None,
+    editorial: Optional[str] = None,
+    publindex_clasificacion: Optional[str] = None,
+    homologada_clasificacion: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> FiltrosRevista:
+    """Parsea y valida los query params comunes a filtrar / excel / conteos.
+
+    Fuente unica de verdad para el mapeo query params -> FiltrosRevista, de modo
+    que la busqueda y la exportacion no puedan volver a divergir.
+    """
+    qs_broad_lista = None
+    if qs_broad:
+        try:
+            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' invalido: usar IDs enteros separados por ';' (ej: 1;3)")
+        if not qs_broad_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' vacio")
+
+    qs_subject_lista = None
+    if qs_subject:
+        try:
+            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' invalido: usar IDs enteros separados por ';' (ej: 5;12)")
+        if not qs_subject_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' vacio")
+
+    asjc_codes_lista = None
+    if asjc_code:
+        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
+        invalidos = [c for c in asjc_codes_lista if not (len(c) == 4 and c.isdigit())]
+        if invalidos:
+            raise HTTPException(status_code=400, detail=f"Parametro 'asjc_code' invalido: {invalidos}. Deben ser codigos numericos de 4 digitos")
+        if not asjc_codes_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'asjc_code' vacio")
+
+    cuartiles_lista = None
+    if cuartil:
+        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
+        invalidos = [c for c in cuartiles_lista if c not in {"Q1", "Q2", "Q3", "Q4"}]
+        if invalidos:
+            raise HTTPException(status_code=400, detail=f"Parametro 'cuartil' invalido: {invalidos}. Valores aceptados: Q1, Q2, Q3, Q4 separados por ';'")
+        if not cuartiles_lista:
+            raise HTTPException(status_code=400, detail="Parametro 'cuartil' vacio")
+
+    return FiltrosRevista(
+        qs_broad_ids=qs_broad_lista,
+        qs_subject_ids=qs_subject_lista,
+        asjc_codes=asjc_codes_lista,
+        open_access=open_access,
+        frecuencia=frecuencia,
+        tipo=tipo,
+        cobertura_desde=cobertura_desde,
+        cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min,
+        apc_max=apc_max,
+        pais=pais,
+        cuartiles=cuartiles_lista,
+        editorial=editorial,
+        publindex_clasificaciones=[c.strip().upper() for c in publindex_clasificacion.split(";") if c.strip()] if publindex_clasificacion else None,
+        homologada_clasificaciones=[c.strip().upper() for c in homologada_clasificacion.split(";") if c.strip()] if homologada_clasificacion else None,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.get("/revistas/filtrar")
 def filtrar_revistas(
     qs_broad: Optional[str] = Query(None, description="IDs de QS Broad Faculty Area separados por ';' (ej: 1;3). Lista los IDs en GET /qs-broad"),
@@ -52,79 +134,16 @@ def filtrar_revistas(
     Filtro avanzado de revistas. Todos los parametros son opcionales y combinables.
     Para clasificacion tematica usar la cascada QS Broad -> QS Subject -> ASJC code.
     """
-    qs_broad_lista = None
-    if qs_broad:
-        try:
-            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Parametro 'qs_broad' invalido: usar IDs enteros separados por ';' (ej: 1;3)",
-            )
-        if not qs_broad_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' vacio")
-
-    qs_subject_lista = None
-    if qs_subject:
-        try:
-            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail="Parametro 'qs_subject' invalido: usar IDs enteros separados por ';' (ej: 5;12)",
-            )
-        if not qs_subject_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' vacio")
-
-    asjc_codes_lista = None
-    if asjc_code:
-        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
-        invalidos = [c for c in asjc_codes_lista if not (len(c) == 4 and c.isdigit())]
-        if invalidos:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Parametro 'asjc_code' invalido: {invalidos}. Deben ser codigos numericos de 4 digitos",
-            )
-        if not asjc_codes_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'asjc_code' vacio")
-
-    cuartiles_lista = None
-    if cuartil:
-        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
-        validos = {"Q1", "Q2", "Q3", "Q4"}
-        invalidos = [c for c in cuartiles_lista if c not in validos]
-        if invalidos:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Parametro 'cuartil' invalido: {invalidos}. Valores aceptados: Q1, Q2, Q3, Q4 separados por ';'",
-            )
-        if not cuartiles_lista:
-            raise HTTPException(status_code=400, detail="Parametro 'cuartil' vacio")
-
-    homologada_clasificaciones_lista = None
-    if homologada_clasificacion:
-        homologada_clasificaciones_lista = [c.strip().upper() for c in homologada_clasificacion.split(";") if c.strip()]
-
+    filtros = _construir_filtros(
+        qs_broad=qs_broad, qs_subject=qs_subject, asjc_code=asjc_code,
+        open_access=open_access, frecuencia=frecuencia, tipo=tipo,
+        cobertura_desde=cobertura_desde, cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min, apc_max=apc_max, pais=pais, cuartil=cuartil,
+        editorial=editorial, publindex_clasificacion=publindex_clasificacion,
+        homologada_clasificacion=homologada_clasificacion,
+        limit=limit, offset=offset,
+    )
     try:
-        filtros = FiltrosRevista(
-            qs_broad_ids=qs_broad_lista,
-            qs_subject_ids=qs_subject_lista,
-            asjc_codes=asjc_codes_lista,
-            open_access=open_access,
-            frecuencia=frecuencia,
-            tipo=tipo,
-            cobertura_desde=cobertura_desde,
-            cobertura_hasta=cobertura_hasta,
-            apc_min=apc_min,
-            apc_max=apc_max,
-            pais=pais,
-            cuartiles=cuartiles_lista,
-            editorial=editorial,
-            publindex_clasificaciones=[c.strip().upper() for c in publindex_clasificacion.split(";") if c.strip()] if publindex_clasificacion else None,
-            homologada_clasificaciones=homologada_clasificaciones_lista,
-            limit=limit,
-            offset=offset,
-        )
         return JSONResponse(content=jsonable_encoder(uc.execute(filtros)))
     except HTTPException:
         raise
@@ -149,49 +168,20 @@ def exportar_revistas_excel(
     cuartil: Optional[str] = Query(None),
     editorial: Optional[str] = Query(None),
     publindex_clasificacion: Optional[str] = Query(None),
+    homologada_clasificacion: Optional[str] = Query(None),
     uc: ExportarRevistasExcelUseCase = Depends(get_exportar_excel_uc),
 ):
     """
     Aplica los mismos filtros que /revistas/filtrar y devuelve un archivo Excel (.xlsx)
     con hasta 5000 resultados para descargar.
     """
-    qs_broad_lista = None
-    if qs_broad:
-        try:
-            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' invalido")
-
-    qs_subject_lista = None
-    if qs_subject:
-        try:
-            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' invalido")
-
-    asjc_codes_lista = None
-    if asjc_code:
-        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
-
-    cuartiles_lista = None
-    if cuartil:
-        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
-
-    filtros = FiltrosRevista(
-        qs_broad_ids=qs_broad_lista,
-        qs_subject_ids=qs_subject_lista,
-        asjc_codes=asjc_codes_lista,
-        open_access=open_access,
-        frecuencia=frecuencia,
-        tipo=tipo,
-        cobertura_desde=cobertura_desde,
-        cobertura_hasta=cobertura_hasta,
-        apc_min=apc_min,
-        apc_max=apc_max,
-        pais=pais,
-        cuartiles=cuartiles_lista,
-        editorial=editorial,
-        publindex_clasificaciones=[c.strip().upper() for c in publindex_clasificacion.split(";") if c.strip()] if publindex_clasificacion else None,
+    filtros = _construir_filtros(
+        qs_broad=qs_broad, qs_subject=qs_subject, asjc_code=asjc_code,
+        open_access=open_access, frecuencia=frecuencia, tipo=tipo,
+        cobertura_desde=cobertura_desde, cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min, apc_max=apc_max, pais=pais, cuartil=cuartil,
+        editorial=editorial, publindex_clasificacion=publindex_clasificacion,
+        homologada_clasificacion=homologada_clasificacion,
     )
     try:
         archivo = uc.execute(filtros)
@@ -222,6 +212,7 @@ def conteos_por_frecuencia(
     cuartil: Optional[str] = Query(None),
     editorial: Optional[str] = Query(None),
     publindex_clasificacion: Optional[str] = Query(None),
+    homologada_clasificacion: Optional[str] = Query(None),
     uc: ContarPorFrecuenciaUseCase = Depends(get_contar_por_frecuencia_uc),
 ):
     """
@@ -229,47 +220,14 @@ def conteos_por_frecuencia(
     que /revistas/filtrar, excepto 'frecuencia'. Útil para mostrar conteos reactivos
     en el dropdown de frecuencia sin el sesgo del filtro propio.
     """
-    qs_broad_lista = None
-    if qs_broad:
-        try:
-            qs_broad_lista = [int(a.strip()) for a in qs_broad.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_broad' invalido")
-
-    qs_subject_lista = None
-    if qs_subject:
-        try:
-            qs_subject_lista = [int(a.strip()) for a in qs_subject.split(";") if a.strip()]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Parametro 'qs_subject' invalido")
-
-    asjc_codes_lista = None
-    if asjc_code:
-        asjc_codes_lista = [c.strip().zfill(4) for c in asjc_code.split(";") if c.strip()]
-
-    cuartiles_lista = None
-    if cuartil:
-        cuartiles_lista = [c.strip().upper() for c in cuartil.split(";") if c.strip()]
-        validos = {"Q1", "Q2", "Q3", "Q4"}
-        invalidos = [c for c in cuartiles_lista if c not in validos]
-        if invalidos:
-            raise HTTPException(status_code=400, detail=f"Cuartil invalido: {invalidos}")
-
-    filtros = FiltrosRevista(
-        qs_broad_ids=qs_broad_lista,
-        qs_subject_ids=qs_subject_lista,
-        asjc_codes=asjc_codes_lista,
-        open_access=open_access,
-        tipo=tipo,
-        cobertura_desde=cobertura_desde,
-        cobertura_hasta=cobertura_hasta,
-        apc_min=apc_min,
-        apc_max=apc_max,
-        publindex_clasificaciones=[c.strip().upper() for c in publindex_clasificacion.split(";") if c.strip()] if publindex_clasificacion else None,
-        pais=pais,
-        cuartiles=cuartiles_lista,
-        editorial=editorial,
-    )
+    filtros = _construir_filtros(
+        qs_broad=qs_broad, qs_subject=qs_subject, asjc_code=asjc_code,
+        open_access=open_access, tipo=tipo,
+        cobertura_desde=cobertura_desde, cobertura_hasta=cobertura_hasta,
+        apc_min=apc_min, apc_max=apc_max, pais=pais, cuartil=cuartil,
+        editorial=editorial, publindex_clasificacion=publindex_clasificacion,
+        homologada_clasificacion=homologada_clasificacion,
+    )  # frecuencia omitida a proposito: es el eje que se cuenta
     try:
         return JSONResponse(content=jsonable_encoder(uc.execute(filtros)))
     except Exception as err:

@@ -1,0 +1,170 @@
+%% Modelo E-R reconstruido del DDL versionado (scripts/*.sql + scripts/cargar_qs_asjc.py).
+%% Lineas solidas = FK declarada. Lineas punteadas (..) = asociacion por ISSN inferida desde el codigo (sin FK).
+%% Tablas marcadas "NO_EN_DDL" las usa el codigo pero no estan en ningun script.
+erDiagram
+    openalex_records ||--o{ revista_issn_index : "id = openalex_record_id"
+    scimago_records ||--o{ scimago_anual : "source_id"
+    scopus_excelmar ||--o{ scopus_coverage : "source_id"
+    scopus_excelmar ||--o{ revista_asjc : "source_id"
+    asjc_classification ||--o{ revista_asjc : "asjc_code"
+    asjc_classification ||--o{ asjc_qs_subject : "asjc_code"
+    qs_subject_area ||--o{ asjc_qs_subject : "qs_subject_id"
+    qs_subject_area ||--o{ qs_subject_broad : "qs_subject_id"
+    qs_broad_faculty_area ||--o{ qs_subject_broad : "broad_id"
+    issn_portal_records ||--o{ fuente_cobertura : "issn_busqueda"
+    fuente_NO_EN_DDL ||--o{ fuente_cobertura : "fuente_id (solo codigo)"
+    publindex_revistas ||--o{ publindex_issns : "revista_id CASCADE"
+    publindex_revistas ||--o{ publindex_instituciones : "revista_id CASCADE"
+    publindex_revistas ||--o{ publindex_historial : "revista_id CASCADE"
+    publindex_homologadas ||--o{ publindex_homologadas_historial : "homologada_id CASCADE"
+    latindex_catalogo ||--o{ latindex_catalogo_indizaciones : "catalogo_id CASCADE"
+    latindex_indices ||--o{ latindex_catalogo_indizaciones : "indice_id CASCADE"
+
+    scimago_records }o..o{ scopus_excelmar : "ISSN normalizado"
+    scimago_records }o..o{ latindex_records : "ISSN normalizado"
+    scimago_records }o..o{ doaj_records : "pissn/eissn"
+    scimago_records }o..o{ revista_issn_index : "ISSN (APC, ODS)"
+    scimago_records }o..o{ publindex_issns : "ISSN normalizado"
+    scimago_records }o..o{ publindex_homologadas : "issn_print/issn_e"
+    openalex_records }o..o| pais : "country_code"
+
+    openalex_records {
+        serial id PK
+        varchar openalex_id UK
+        varchar issn_l
+        jsonb issn
+        int apc_usd
+        jsonb ods
+    }
+    revista_issn_index {
+        varchar issn PK
+        int openalex_record_id FK
+    }
+    scimago_records {
+        serial id PK
+        varchar source_id UK
+        varchar issn_print
+        varchar eissn
+    }
+    scimago_anual {
+        serial id PK
+        varchar source_id FK
+        int anio
+        varchar cuartil
+    }
+    scopus_excelmar {
+        serial id PK
+        varchar source_id UK
+        varchar issn
+        varchar eissn
+        varchar asjc_codes
+    }
+    scopus_coverage {
+        serial id PK
+        varchar source_id FK
+        int anio_inicio
+        int anio_fin
+    }
+    revista_asjc {
+        varchar source_id PK
+        char asjc_code PK
+    }
+    asjc_classification {
+        char asjc_code PK
+    }
+    asjc_qs_subject {
+        char asjc_code PK
+        int qs_subject_id PK
+    }
+    qs_subject_area {
+        serial id PK
+        varchar nombre UK
+    }
+    qs_subject_broad {
+        int qs_subject_id PK
+        int broad_id PK
+    }
+    qs_broad_faculty_area {
+        serial id PK
+        varchar nombre UK
+    }
+    latindex_records {
+        serial id PK
+        varchar issn_busqueda UK
+        varchar issn
+    }
+    latindex_catalogo {
+        serial id PK
+        varchar folio UK
+    }
+    latindex_indices {
+        serial id PK
+        text nombre UK
+    }
+    latindex_catalogo_indizaciones {
+        int catalogo_id PK
+        int indice_id PK
+    }
+    doaj_records {
+        serial id PK
+        varchar doaj_id UK
+        varchar pissn
+        varchar eissn
+        jsonb apc_max
+    }
+    issn_portal_records {
+        serial id PK
+        varchar issn_busqueda UK
+    }
+    fuente_cobertura {
+        serial id PK
+        varchar issn_busqueda FK
+    }
+    fuente_NO_EN_DDL {
+        int id PK
+        text nombre UK
+    }
+    publindex_revistas {
+        serial id PK
+        text nombre UK
+        varchar clasificacion_actual
+    }
+    publindex_issns {
+        serial id PK
+        int revista_id FK
+        text issn
+    }
+    publindex_instituciones {
+        serial id PK
+        int revista_id FK
+    }
+    publindex_historial {
+        serial id PK
+        int revista_id FK
+        text ibn
+    }
+    publindex_homologadas {
+        serial id PK
+        int homologada_id UK
+    }
+    publindex_homologadas_historial {
+        serial id PK
+        int homologada_id FK
+    }
+    pais {
+        char codigo PK
+    }
+    scopus_records {
+        serial id PK
+        varchar source_id UK
+    }
+    log_extraccion {
+        serial id PK
+        varchar fuente
+        timestamp ejecutado_en
+    }
+    revistas_logs {
+        serial id PK
+        varchar issn
+        varchar campo
+    }
