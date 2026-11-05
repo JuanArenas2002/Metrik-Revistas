@@ -48,3 +48,5 @@ adapters/outbound/database/backup/
 
 .DS_Store
 Thumbs.db
+# Respaldo de venvs de Python 3.14 (migración a 3.15)
+*-314-old/
