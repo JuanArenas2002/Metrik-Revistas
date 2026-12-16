@@ -1,0 +1,124 @@
+erDiagram
+    scimago_records ||--o{ scimago_anual : "source_id"
+    scopus_excelMar ||--o{ scopus_coverage : "source_id"
+    issn_portal_records ||--o{ fuente_cobertura : "issn_busqueda"
+    scimago_records {
+        SERIAL id PK
+        VARCHAR source_id UK
+        VARCHAR titulo
+        VARCHAR tipo
+        VARCHAR issn_print
+        VARCHAR eissn
+        VARCHAR editorial
+        VARCHAR pais
+        VARCHAR region
+        BOOLEAN open_access
+        VARCHAR coverage
+        JSONB areas_tematicas
+        TIMESTAMP extraido_en
+    }
+    scimago_anual {
+        SERIAL id PK
+        VARCHAR source_id FK
+        INTEGER anio UK
+        VARCHAR cuartil
+        NUMERIC sjr
+        INTEGER h_index
+        INTEGER total_docs
+        INTEGER total_docs_3years
+        INTEGER total_citas_3years
+        NUMERIC citas_por_doc
+        JSONB categorias
+    }
+    scopus_records {
+        SERIAL id PK
+        VARCHAR source_id UK
+        VARCHAR issn
+        VARCHAR eissn
+        VARCHAR titulo
+        VARCHAR editorial
+        INTEGER cobertura_inicio
+        INTEGER cobertura_fin
+        BOOLEAN open_access
+        NUMERIC sjr
+        INTEGER sjr_anio
+        NUMERIC snip
+        INTEGER snip_anio
+        NUMERIC cite_score
+        INTEGER cite_score_anio
+        JSONB areas_tematicas
+        JSONB datos_anuales
+        JSONB raw_data
+        TIMESTAMP extraido_en
+    }
+    scopus_excelMar {
+        SERIAL id PK
+        VARCHAR source_id UK
+        VARCHAR titulo
+        VARCHAR issn
+        VARCHAR eissn
+        BOOLEAN activa
+        TEXT coverage
+        BOOLEAN descontinuada_scopus
+        VARCHAR idiomas
+        BOOLEAN medline
+        VARCHAR open_access
+        BOOLEAN articles_in_press
+        VARCHAR source_type
+        VARCHAR editorial
+        VARCHAR asjc_codes
+        JSONB areas_tematicas
+        TIMESTAMP extraido_en
+    }
+    scopus_coverage {
+        SERIAL id PK
+        VARCHAR source_id FK
+        INTEGER anio_inicio UK
+        INTEGER anio_fin UK
+    }
+    doaj_records {
+        SERIAL id PK
+        VARCHAR doaj_id UK
+        VARCHAR eissn
+        VARCHAR pissn
+        VARCHAR titulo
+        VARCHAR editorial
+        VARCHAR pais
+        TEXT idiomas
+        TEXT subjects
+        VARCHAR licencia
+        BOOLEAN tiene_apc
+        JSONB apc_max
+        VARCHAR apc_url
+        INTEGER anio_inicio_oa
+        VARCHAR tipo_revision
+        TEXT keywords
+        VARCHAR created_date
+        VARCHAR last_updated
+        TIMESTAMP extraido_en
+    }
+    issn_portal_records {
+        SERIAL id PK
+        VARCHAR issn_busqueda UK
+        VARCHAR issn
+        VARCHAR issn_l
+        VARCHAR titulo
+        VARCHAR tipo
+        VARCHAR frecuencia
+        VARCHAR fechas_publicacion
+        VARCHAR estado
+        VARCHAR pais
+        VARCHAR idioma
+        TEXT subjects
+        TEXT archival_status
+        VARCHAR fecha_creacion
+        VARCHAR fecha_modificacion
+        VARCHAR centro_responsable
+        TIMESTAMP extraido_en
+    }
+    fuente_cobertura {
+        SERIAL id PK
+        VARCHAR issn_busqueda FK, UK
+        VARCHAR nombre UK
+        VARCHAR url
+    }

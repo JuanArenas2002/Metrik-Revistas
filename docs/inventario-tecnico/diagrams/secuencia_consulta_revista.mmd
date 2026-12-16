@@ -1,0 +1,41 @@
+sequenceDiagram
+    autonumber
+    participant C as CONVOCATORIA (Metri-K)
+    participant A as FastAPI (fastapi_app)
+    participant R as router revistas
+    participant U as ObtenerRevistaPorIssnUseCase
+    participant K as revistas_cache
+    participant P as Pool de conexiones
+    participant B as PostgreSQL
+    participant X as frankfurter.app
+    C->>A: GET /revistas/{issn}?anio=AAAA (Authorization Bearer, no se valida)
+    A->>R: CORS abierto y middleware (GET no invalida la cache)
+    R->>U: execute(issn, anio)
+    U->>U: IssnNormalizer: quita guion, 8 caracteres
+    U->>K: obtener_muchos([issn])
+    alt acierto de cache
+        K-->>U: base de la revista (sin anio)
+    else fallo de cache (una sola carga por clave)
+        K->>P: toma conexion (semaforo, espera hasta DB_POOL_TIMEOUT)
+        alt pool saturado
+            P-->>R: PoolError
+            R-->>C: 503 con Retry-After 2
+        else conexion disponible
+            P->>B: find_base_lote (unnest + LATERAL, tandas de 500)
+            B-->>P: filas de SCImago, Scopus, Latindex, DOAJ, Publindex y QS
+            opt APC de DOAJ en moneda distinta de USD
+                P->>X: tasa de cambio (espera 3 s)
+                X-->>P: tasa
+            end
+            P-->>K: base de la revista o None
+            K-->>U: base (se guarda por REVISTAS_CACHE_TTL)
+        end
+    end
+    U->>U: aplicar_anio (metrica_del_anio, anio_consultado, anio_encontrado)
+    alt revista no encontrada
+        U-->>R: None
+        R-->>C: 404 Revista no encontrada
+    else encontrada
+        U-->>R: objeto de la revista
+        R-->>C: 200 JSON
+    end

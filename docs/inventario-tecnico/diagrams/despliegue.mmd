@@ -1,0 +1,17 @@
+flowchart TB
+    subgraph DEV["Desarrollo: equipo local del responsable (inf, sin despliegue documentado)"]
+        VENV["venv Python 3.15.2"] --> UV["uvicorn adapters.inbound.api.fastapi_app:app<br/>puerto no fijado en el codigo"]
+        UV --> PGL[("PostgreSQL por DATABASE_URL<br/>valor no publicado")]
+        ENVF[".env local no versionado"] -.-> UV
+        CH["Chrome (solo Publindex por Selenium)"] -.-> UV
+    end
+    subgraph PRU["Pruebas: PENDIENTE DE VALIDACION"]
+        P1["Sin evidencia de ambiente.<br/>Sin CI: .github solo tiene CODEOWNERS"]
+    end
+    subgraph PRO["Produccion: PENDIENTE DE VALIDACION"]
+        P2["Existe la rama produccion (ultimo commit 28/10/2026).<br/>Sin Dockerfile ni guia de despliegue verificada"]
+    end
+    DEV -->|"GitHub: JuanArenas2002/Metrik-Revistas"| GH[("Repositorio remoto")]
+    CONV["CONVOCATORIA (Metri-K)<br/>REVISTAS_API_URL, por defecto localhost:8002"] -->|"HTTP"| UV
+    UV -->|"HTTPS salida"| EXT["OpenAlex, Scopus, SCImago, Latindex,<br/>Portal ISSN, Minciencias, frankfurter.app"]
+    GW["Gateway o red que proteja la API:<br/>PENDIENTE DE VALIDACION"] -.-> UV

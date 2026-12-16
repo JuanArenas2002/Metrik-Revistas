@@ -1,0 +1,47 @@
+erDiagram
+    scimago_records }o..o{ scopus_excelMar : "ISSN normalizado"
+    scimago_records }o..o{ latindex_records : "ISSN normalizado"
+    scimago_records }o..o{ doaj_records : "ISSN normalizado"
+    scimago_records }o..o{ openalex_records : "ISSN normalizado"
+    scimago_records }o..o{ publindex_revistas : "ISSN normalizado"
+    scimago_records }o..o{ publindex_homologadas : "ISSN normalizado"
+    scopus_excelMar }o..o{ latindex_catalogo : "ISSN normalizado"
+    scopus_excelMar }o..o{ issn_portal_records : "ISSN normalizado"
+    scopus_excelMar }o..o{ scopus_records : "ISSN normalizado"
+    scimago_records {
+        varchar issn_print
+        varchar eissn
+    }
+    scopus_excelMar {
+        varchar issn
+        varchar eissn
+    }
+    latindex_records {
+        varchar issn
+    }
+    latindex_catalogo {
+        varchar issn
+        varchar eissn
+    }
+    doaj_records {
+        varchar pissn
+        varchar eissn
+    }
+    openalex_records {
+        varchar issn_l
+        jsonb issn
+    }
+    publindex_revistas {
+        int id
+    }
+    publindex_homologadas {
+        varchar issn_print
+        varchar issn_e
+    }
+    issn_portal_records {
+        varchar issn
+    }
+    scopus_records {
+        varchar issn
+        varchar eissn
+    }
