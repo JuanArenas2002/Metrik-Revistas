@@ -1,0 +1,50 @@
+erDiagram
+    qs_broad_faculty_area ||--o{ qs_subject_broad : "broad_id"
+    qs_subject_area ||--o{ qs_subject_broad : "qs_subject_id"
+    qs_subject_area ||--o{ asjc_qs_subject : "qs_subject_id"
+    asjc_classification ||--o{ asjc_qs_subject : "asjc_code"
+    asjc_classification ||--o{ revista_asjc : "asjc_code"
+    scopus_excelMar ||--o{ revista_asjc : "source_id"
+    qs_broad_faculty_area {
+        SERIAL id PK
+        VARCHAR nombre UK
+    }
+    qs_subject_area {
+        SERIAL id PK
+        VARCHAR nombre UK
+    }
+    asjc_classification {
+        CHAR asjc_code PK
+        VARCHAR asjc_subject_name
+    }
+    qs_subject_broad {
+        INTEGER qs_subject_id PK, FK
+        INTEGER broad_id PK, FK
+    }
+    asjc_qs_subject {
+        CHAR asjc_code PK, FK
+        INTEGER qs_subject_id PK, FK
+    }
+    revista_asjc {
+        VARCHAR source_id PK, FK
+        CHAR asjc_code PK, FK
+    }
+    scopus_excelMar {
+        SERIAL id PK
+        VARCHAR source_id UK
+        VARCHAR titulo
+        VARCHAR issn
+        VARCHAR eissn
+        BOOLEAN activa
+        TEXT coverage
+        BOOLEAN descontinuada_scopus
+        VARCHAR idiomas
+        BOOLEAN medline
+        VARCHAR open_access
+        BOOLEAN articles_in_press
+        VARCHAR source_type
+        VARCHAR editorial
+        VARCHAR asjc_codes
+        JSONB areas_tematicas
+        TIMESTAMP extraido_en
+    }

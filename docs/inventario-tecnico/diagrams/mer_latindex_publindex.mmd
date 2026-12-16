@@ -1,0 +1,128 @@
+erDiagram
+    latindex_catalogo ||--o{ latindex_catalogo_indizaciones : "catalogo_id"
+    latindex_indices ||--o{ latindex_catalogo_indizaciones : "indice_id"
+    publindex_revistas ||--o{ publindex_issns : "revista_id"
+    publindex_revistas ||--o{ publindex_instituciones : "revista_id"
+    publindex_revistas ||--o{ publindex_historial : "revista_id"
+    publindex_homologadas ||--o{ publindex_homologadas_historial : "homologada_id"
+    latindex_records {
+        SERIAL id PK
+        VARCHAR issn_busqueda UK
+        VARCHAR folio
+        VARCHAR titulo
+        VARCHAR pais
+        VARCHAR situacion
+        INTEGER anio_inicio
+        INTEGER anio_termino
+        VARCHAR frecuencia
+        VARCHAR otros_titulos
+        VARCHAR issn
+        VARCHAR idioma
+        VARCHAR tema
+        VARCHAR subtema
+        VARCHAR organismo_responsable
+        VARCHAR editorial
+        VARCHAR ciudad
+        VARCHAR estado_provincia
+        VARCHAR correo
+        VARCHAR datos_contacto
+        VARCHAR naturaleza_publicacion
+        VARCHAR naturaleza_organismo
+        TEXT indizaciones
+        VARCHAR derechos_uso
+        VARCHAR cargos
+        BOOLEAN arbitrada
+        BOOLEAN acceso_abierto
+        VARCHAR centro_acopio
+        VARCHAR fecha_ingreso
+        VARCHAR fecha_modificacion
+        TIMESTAMP extraido_en
+    }
+    latindex_catalogo {
+        SERIAL id PK
+        VARCHAR folio UK
+        VARCHAR titulo
+        TEXT titulo_abreviado
+        VARCHAR pais
+        VARCHAR pais_revista
+        VARCHAR situacion
+        INTEGER anio_inicio
+        INTEGER anio_termino
+        VARCHAR frecuencia
+        TEXT otros_titulos
+        VARCHAR issn
+        VARCHAR eissn
+        TEXT idioma
+        TEXT tema
+        TEXT subtema
+        TEXT organismo_responsable
+        TEXT editorial
+        VARCHAR ciudad
+        VARCHAR estado_provincia
+        TEXT correo
+        TEXT datos_contacto
+        TEXT naturaleza_publicacion
+        TEXT naturaleza_organismo
+        TEXT derechos_uso
+        TEXT cargos
+        BOOLEAN arbitrada
+        BOOLEAN acceso_abierto
+        VARCHAR centro_acopio
+        VARCHAR fecha_ingreso
+        VARCHAR fecha_modificacion
+        TEXT notas
+        TEXT titulo_anterior
+        TEXT titulo_posterior
+        TEXT url_revista
+        BOOLEAN en_catalogo
+        TIMESTAMP extraido_en
+    }
+    latindex_indices {
+        SERIAL id PK
+        TEXT nombre UK
+    }
+    latindex_catalogo_indizaciones {
+        INTEGER catalogo_id PK, FK
+        INTEGER indice_id PK, FK
+    }
+    publindex_revistas {
+        SERIAL id PK
+        TEXT nombre UK
+        TEXT email
+        TEXT url_web
+        VARCHAR clasificacion_actual
+        TIMESTAMPTZ fecha_extraccion
+    }
+    publindex_issns {
+        SERIAL id PK
+        INT revista_id FK, UK
+        TEXT issn UK
+    }
+    publindex_instituciones {
+        SERIAL id PK
+        INT revista_id FK, UK
+        TEXT nombre UK
+    }
+    publindex_historial {
+        SERIAL id PK
+        INT revista_id FK
+        TEXT ibn
+        VARCHAR clasificacion
+        TEXT issn
+        TEXT vigencia
+    }
+    publindex_homologadas {
+        SERIAL id PK
+        INTEGER homologada_id UK
+        TEXT titulo
+        VARCHAR issn_print
+        VARCHAR issn_e
+        TIMESTAMP extraido_en
+    }
+    publindex_homologadas_historial {
+        SERIAL id PK
+        INTEGER homologada_id FK
+        VARCHAR calificacion
+        TEXT vigencia
+        TEXT sires
+    }

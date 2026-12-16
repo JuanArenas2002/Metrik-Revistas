@@ -1,0 +1,38 @@
+flowchart LR
+    subgraph CLI["Entradas"]
+        CONV["CONVOCATORIA<br/>backend de Metri-K<br/>GET revistas por ISSN"]
+        OPER["Operador<br/>cargas /etl/* y main.py"]
+    end
+    subgraph IN["adapters/inbound/api"]
+        APP["fastapi_app.py<br/>CORS abierto, middleware de cache"]
+        RT["routers<br/>revistas, metadatos, proyeccion,<br/>etl, publindex, latindex"]
+        DEP["dependencies.py<br/>composition root"]
+    end
+    subgraph DOM["domain"]
+        UC["use_cases<br/>lectura.py, etl.py"]
+        PUE["repositories<br/>puertos abstractos"]
+        SRV["services<br/>apc_resolver, issn_service"]
+    end
+    subgraph CFG["config"]
+        POOL["db_pool.py<br/>pool + semaforo"]
+        CACHE["cache_ttl.py<br/>revistas_cache"]
+    end
+    subgraph OUT["adapters/outbound"]
+        PG["postgresql_adapter.py<br/>y unit of work"]
+        EXT["external_sources<br/>13 modulos"]
+    end
+    DB[("PostgreSQL<br/>29 tablas")]
+    FUENTES["OpenAlex, Scopus, SCImago,<br/>Latindex, Portal ISSN,<br/>Minciencias, DOAJ (CSV)"]
+    FX["frankfurter.app"]
+    CONV -->|"HTTP"| APP
+    OPER -->|"HTTP / CLI"| APP
+    APP --> RT --> DEP --> UC
+    UC --> PUE
+    UC --> CACHE
+    PUE -.->|"implementa"| PG
+    UC --> EXT
+    SRV --> FX
+    PG --> POOL --> DB
+    EXT --> FUENTES
+    RT -.->|"fuga: SQL directo<br/>etl, publindex, latindex"| POOL
+    SRV -.->|"fuga: requests en el dominio"| FX

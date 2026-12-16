@@ -1,0 +1,31 @@
+flowchart TD
+    OP["Operador / script"] --> EP{"Disparador"}
+    EP -->|"POST /etl/* con archivo o JSON"| RTR["router etl o publindex"]
+    EP -->|"python main.py"| CLI["main.py: ETL OpenAlex"]
+    EP -->|"python scripts/cargar_qs_asjc.py"| QS["DDL y carga QS/ASJC desde JSON local"]
+    RTR --> MODO{"Modo"}
+    MODO -->|"segundo plano"| BG["BackgroundTasks<br/>responde 200 de inmediato"]
+    MODO -->|"sincrono"| SY["responde al terminar"]
+    BG --> RUN["_run_uc: ejecuta el caso de uso"]
+    SY --> RUN
+    CLI --> RUN
+    RUN --> SRC["Fuente: API, scraping o archivo"]
+    SRC --> LOOP["Por cada registro: unidad de trabajo<br/>save y commit, o rollback"]
+    LOOP --> CNT["Cuenta guardadas, errores y no encontradas"]
+    CNT --> LOG[("log_extraccion<br/>exitoso o parcial")]
+    RUN -.->|"excepcion: solo log ETL_ERROR"| ERR["El cliente no recibe el error"]
+    LOG --> INV["Middleware vacia revistas_cache<br/>tras escrituras fuera de /revistas"]
+    LOOP --> DB[("PostgreSQL")]
+    QS --> DB
+    subgraph FUENTES["Fuentes y destino principal"]
+        F1["OpenAlex -> openalex_records, revista_issn_index"]
+        F2["Scopus API -> scopus_records"]
+        F3["Scopus Excel -> scopus_excelMar, scopus_coverage"]
+        F4["SCImago CSV o scraper -> scimago_records, scimago_anual"]
+        F5["Latindex ISSN, catalogo o Excel -> latindex_*"]
+        F6["Portal ISSN -> issn_portal_records, fuente_cobertura"]
+        F7["DOAJ CSV -> doaj_records"]
+        F8["Publindex Selenium -> publindex_*"]
+        F9["Homologadas API JSON -> publindex_homologadas*"]
+    end
+    SRC -.-> FUENTES

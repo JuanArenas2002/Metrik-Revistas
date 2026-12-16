@@ -1,0 +1,63 @@
+erDiagram
+    openalex_records ||--o{ revista_issn_index : "openalex_record_id"
+    openalex_records {
+        SERIAL id PK
+        VARCHAR openalex_id UK
+        VARCHAR issn_l
+        JSONB issn
+        VARCHAR display_name
+        JSONB alternate_titles
+        CHAR country_code
+        VARCHAR country_name
+        VARCHAR homepage_url
+        BOOLEAN is_oa
+        BOOLEAN is_in_doaj
+        VARCHAR type
+        VARCHAR host_organization
+        VARCHAR host_organization_name
+        INTEGER first_publication_year
+        INTEGER last_publication_year
+        INTEGER works_count
+        INTEGER cited_by_count
+        INTEGER h_index
+        INTEGER i10_index
+        NUMERIC mean_citedness_2yr
+        JSONB topics
+        JSONB counts_by_year
+        JSONB ods
+        INTEGER apc_usd
+        VARCHAR apc_moneda
+        NUMERIC apc_precio
+        JSONB raw_data
+        TIMESTAMP extraido_en
+    }
+    revista_issn_index {
+        VARCHAR issn PK
+        INTEGER openalex_record_id FK
+        VARCHAR issn_l
+        VARCHAR display_name
+    }
+    log_extraccion {
+        SERIAL id PK
+        VARCHAR fuente
+        VARCHAR query
+        VARCHAR estado
+        INTEGER registros
+        TEXT mensaje
+        TIMESTAMP ejecutado_en
+    }
+    revistas_logs {
+        SERIAL id PK
+        VARCHAR issn
+        VARCHAR eissn
+        VARCHAR fuente
+        VARCHAR campo
+        TEXT valor_anterior
+        TEXT valor_nuevo
+        TIMESTAMP fecha_cambio
+    }
+    pais {
+        CHAR codigo PK
+        VARCHAR nombre_es
+        VARCHAR nombre_en
+    }
